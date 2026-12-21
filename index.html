@@ -47,9 +47,31 @@
   .muted { opacity: .75; font-size: 13px; }
   .err { color: #ffb3b3; font-size: 15px; overflow-wrap: anywhere; }
   @media (max-width: 360px) { .grid { grid-template-columns: 1fr; } .stat .v { font-size: 26px; } }
+
+  #burger{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:12px;width:52px;height:52px;border-radius:16px;background:#f59e0b;color:#1d1207;font-size:26px;font-weight:900;z-index:60;margin:0;padding:0}
+  #drawer{position:fixed;top:0;left:-300px;width:280px;max-width:85vw;height:100%;background:#1d1207;border-right:1px solid #6b4a22;z-index:70;padding:calc(env(safe-area-inset-top,0px) + 18px) 16px 24px;transition:left .25s;overflow-y:auto}
+  #drawer.open{left:0}
+  #drawer h2{font-family:Georgia,serif;letter-spacing:3px;text-align:center}
+  #drawer button{text-align:left;background:#241708;color:#fff7ea;border:1px solid #6b4a22}
+  #shade{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:65;display:none}
+  #shade.open{display:block}
 </style>
 </head>
 <body>
+<button id="burger" aria-label="Menu">☰</button>
+<div id="shade"></div>
+<nav id="drawer">
+<h2>RARA</h2>
+<div class="sub">Fragrance / Fashions</div>
+<button data-go="sec-dashboard">Dashboard</button>
+<button data-go="sec-account">Account</button>
+<button data-go="sec-stock">Stock</button>
+<button data-go="sec-delivery">Delivery</button>
+<button data-go="sec-products">Product-wise Sale</button>
+<button data-go="sec-returns">Returns</button>
+<button data-go="sec-expenses">Expenses</button>
+<button id="drawer-close">Band Karein</button>
+</nav>
 <div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
 <h1>R A R A</h1>
 <div class="sub">Fragrance / Fashions</div>
@@ -107,7 +129,7 @@
     var r = (data.reports || []).find(function (x) { return x.date === date && String(x.branchId) === String(branch); });
     if (!r) { $('content').innerHTML = '<div class="card">Is tareekh ki report abhi nahi aayi.</div>'; return; }
     $('content').innerHTML =
-      '<div class="grid">' +
+      '<div class="grid" id="sec-dashboard">' +
       '<div class="stat big"><div class="t">Aaj ki Sale (Grand Total) — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
       '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
       '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
@@ -118,18 +140,28 @@
       '<div class="stat"><div class="t">Expenses</div><div class="v">-' + esc(money(r.expensesTotal)) + '</div></div>' +
       '<div class="stat"><div class="t">Net (Expenses ke baad)</div><div class="v">' + esc(money(r.netAfterExpenses)) + '</div></div>' +
       '</div>' +
-      (showDiscount ? '<div class="card"><h2>Discount — Bill-wise</h2>' + billRows(r.discountRows) + '</div>' : '') +
-      (showDelivery ? '<div class="card"><h2>Delivery Charges — Bill-wise</h2>' + billRows(r.deliveryRows) + '</div>' : '') +
-      '<div class="card"><h2>Product-wise Sale</h2>' + rows(r.productRows, function (p) {
+      '<div class="card" id="sec-account"><h2>Account</h2>' +
+      '<div class="row"><span class="l">Product Sale</span><span class="r">' + esc(money(r.productTotal)) + '</span></div>' +
+      '<div class="row"><span class="l">Discount</span><span class="r">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</span></div>' +
+      '<div class="row"><span class="l">Delivery Charges</span><span class="r">+' + esc(money(r.deliveryCharges)) + '</span></div>' +
+      '<div class="row"><span class="l">Returns</span><span class="r">-' + esc(money(r.refundTotal)) + '</span></div>' +
+      '<div class="row"><span class="l">Expenses</span><span class="r">-' + esc(money(r.expensesTotal)) + '</span></div>' +
+      '<div class="row"><span class="l"><b>Grand Total</b></span><span class="r">' + esc(money(r.grandTotal)) + '</span></div>' +
+      '<div class="row"><span class="l"><b>Net (Expenses ke baad)</b></span><span class="r">' + esc(money(r.netAfterExpenses)) + '</span></div></div>' +
+      '<div class="card"><h2>Discount — Bill-wise</h2>' + billRows(r.discountRows) + '</div>' +
+      '<div class="card" id="sec-delivery"><h2>Delivery — Bill-wise</h2>' +
+      '<div class="row"><span class="l"><b>Total Delivery Charges</b></span><span class="r">' + esc(money(r.deliveryCharges)) + '</span></div>' +
+      billRows(r.deliveryRows) + '</div>' +
+      '<div class="card" id="sec-products"><h2>Product-wise Sale</h2>' + rows(r.productRows, function (p) {
         return '<div class="row"><span class="l">' + esc(p.name) + ' <span class="muted">x' + p.qty + '</span></span><span class="r">' + esc(money(p.amount)) + '</span></div>';
       }) + '</div>' +
-      '<div class="card"><h2>Returns</h2>' + rows(r.returnRows, function (x) {
+      '<div class="card" id="sec-returns"><h2>Returns</h2>' + rows(r.returnRows, function (x) {
         return '<div class="row"><span class="l">' + esc(x.name) + ' x' + x.qty + ' <span class="muted">' + esc(x.billNo) + '</span></span><span class="r">-' + esc(money(x.refund)) + '</span></div>';
       }) + '</div>' +
-      '<div class="card"><h2>Expenses — Paisa Kahan Gaya</h2>' + rows(r.expenseRows, function (x) {
+      '<div class="card" id="sec-expenses"><h2>Expenses — Paisa Kahan Gaya</h2>' + rows(r.expenseRows, function (x) {
         return '<div class="row"><span class="l">' + esc(x.title) + ' <span class="muted">' + esc(x.category) + (x.method ? ' — ' + esc(x.method) : '') + '</span></span><span class="r">-' + esc(money(x.amount)) + '</span></div>';
       }) + '</div>' +
-      '<div class="card"><h2>Baqi Quantity (Stock)</h2>' + rows(r.stockRows, function (x) {
+      '<div class="card" id="sec-stock"><h2>Stock — Baqi Quantity</h2>' + rows(r.stockRows, function (x) {
         return '<div class="row"><span class="l">' + esc(x.name) + '</span><span class="r">' + esc(x.remaining != null ? x.remaining : (x.baqi != null ? x.baqi : x.qty)) + '</span></div>';
       }) + '</div>';
     var a = $('tg-discount'), b = $('tg-delivery');
@@ -182,6 +214,13 @@
   $('refresh').addEventListener('click', load);
   $('date').addEventListener('change', render);
   $('branch').addEventListener('change', render);
+  function drawer(open){ $('drawer').className=open?'open':''; $('shade').className=open?'open':''; }
+  $('burger').addEventListener('click',function(){drawer(true);});
+  $('shade').addEventListener('click',function(){drawer(false);});
+  $('drawer-close').addEventListener('click',function(){drawer(false);});
+  Array.prototype.forEach.call(document.querySelectorAll('#drawer button[data-go]'),function(b){
+    b.addEventListener('click',function(){ drawer(false); var el=$(b.getAttribute('data-go')); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); });
+  });
   load();
   setInterval(load, 15000);
 })();
