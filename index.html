@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RARA POS">
+<title>RARA POS Live</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; overflow-x: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    background: #171008; color: #fff7ea;
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) calc(env(safe-area-inset-right, 0px) + 14px)
+             calc(env(safe-area-inset-bottom, 0px) + 24px) calc(env(safe-area-inset-left, 0px) + 14px);
+    max-width: 560px; margin: 0 auto; width: 100%;
+  }
+  h1 { font-size: 26px; letter-spacing: 4px; margin: 4px 0 0; text-align: center; }
+  .sub { text-align: center; opacity: .8; font-size: 13px; letter-spacing: 2px; margin: 2px 0 12px; }
+  .card { background: #241708; border: 1px solid #4a3319; border-radius: 22px; padding: 16px; margin: 12px 0; width: 100%; }
+  .live { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #2ee66b; flex: 0 0 auto; }
+  .dot.off { background: #e6b02e; }
+  label { display: block; font-size: 14px; margin: 10px 0 6px; opacity: .9; }
+  input, select, button {
+    width: 100%; max-width: 100%; font-size: 17px; padding: 14px; border-radius: 16px;
+    border: 1px solid #6b4a22; background: #1d1207; color: #fff; appearance: none;
+  }
+  button { background: #f59e0b; color:#1d1207; border: none; font-weight: 700; margin-top: 12px; cursor: pointer; }
+  button.ghost { background: transparent; border: 1px solid #6b4a22; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .stat { background: #241708; border: 1px solid #4a3319; border-radius: 22px; padding: 16px; min-width: 0; }
+  .stat .t { font-size: 13px; opacity: .85; }
+  .stat .v { font-size: 23px; font-weight: 800; margin-top: 6px; overflow-wrap: anywhere; }
+  .stat.big { grid-column: 1 / -1; background: #3a2410; }
+  .stat.big .v { font-size: 32px; }
+  .stat button { margin: 10px 0 0; padding: 10px; font-size: 14px; }
+  h2 { font-size: 18px; margin: 4px 0 10px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #4a3319; font-size: 15px; }
+  .row:last-child { border-bottom: none; }
+  .row .l { min-width: 0; overflow-wrap: anywhere; }
+  .row .r { font-weight: 700; white-space: nowrap; }
+  .muted { opacity: .75; font-size: 13px; }
+  .err { color: #ffb3b3; font-size: 15px; overflow-wrap: anywhere; }
+  @media (max-width: 360px) { .grid { grid-template-columns: 1fr; } .stat .v { font-size: 26px; } }
+</style>
+</head>
+<body>
+<div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
+<h1>R A R A</h1>
+<div class="sub">Fragrance / Fashions</div>
+<div class="sub">RARA POS — v1.1.15 · LIVE REPORT — CEO</div>
+
+<div id="setup" class="card" style="display:none">
+  <h2>Pehli dafa setup</h2>
+  <p class="muted">Wohi token dalein jo POS Settings mein dala tha. Token sirf is iPhone mein save hoga.</p>
+  <label>Live Report Token</label>
+  <input id="token" type="password" autocomplete="off" placeholder="Token yahan dalein">
+  <button id="save-token">Save Karein aur Live Dekhein</button>
+  <p id="setup-err" class="err"></p>
+</div>
+
+<div id="app" style="display:none">
+  <div class="card">
+    <div class="live"><span id="dot" class="dot off"></span><span id="live-text">Report load ho rahi hai…</span></div>
+    <label>Tareekh</label>
+    <input id="date" type="date">
+    <label>Branch</label>
+    <select id="branch"><option value="all">All Branches</option></select>
+    <button id="refresh">Abhi Refresh Karein</button>
+  </div>
+  <div id="content"></div>
+  <button class="ghost" id="logout">Token Hatayein (logout)</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var REPO = 'zikranqureshi22/rara-live-report';
+  var FILE = 'live-report.json';
+  var data = null, showDiscount = false, showDelivery = false;
+  function $(id) { return document.getElementById(id); }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function money(n) { return 'Rs ' + (Number(n) || 0).toLocaleString('en-PK', { maximumFractionDigits: 0 }); }
+  function cleanToken(t){ t=String(t||'').replace(/[\s\u200b\u200c\u200d\ufeff'"]/g,''); var m=t.match(/(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)/); return m?m[1]:t; }
+  function token() { try { return cleanToken(localStorage.getItem('raraLiveToken') || ''); } catch (e) { return ''; } }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+  function rows(list, fmt) {
+    if (!list || !list.length) return '<div class="row"><span class="l muted">Kuch nahi hai</span></div>';
+    return list.map(fmt).join('');
+  }
+  function billRows(list) {
+    return rows(list, function (x) {
+      return '<div class="row"><span class="l">' + esc(x.billNo) + (x.customer ? ' — ' + esc(x.customer) : '') + '</span><span class="r">' + esc(money(x.amount)) + '</span></div>';
+    });
+  }
+
+  function render() {
+    if (!data) return;
+    var date = $('date').value || today();
+    var branch = $('branch').value || 'all';
+    var r = (data.reports || []).find(function (x) { return x.date === date && String(x.branchId) === String(branch); });
+    if (!r) { $('content').innerHTML = '<div class="card">Is tareekh ki report abhi nahi aayi.</div>'; return; }
+    $('content').innerHTML =
+      '<div class="grid">' +
+      '<div class="stat big"><div class="t">Aaj ki Sale (Grand Total) — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
+      '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
+      '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
+      '<div class="stat"><div class="t">Discount</div><div class="v">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</div>' +
+        '<button id="tg-discount">' + (showDiscount ? 'Bill-wise chhupayein' : 'Bill-wise dekhein') + '</button></div>' +
+      '<div class="stat"><div class="t">Delivery Charges</div><div class="v">+' + esc(money(r.deliveryCharges)) + '</div>' +
+        '<button id="tg-delivery">' + (showDelivery ? 'Bill-wise chhupayein' : 'Bill-wise dekhein') + '</button></div>' +
+      '<div class="stat"><div class="t">Expenses</div><div class="v">-' + esc(money(r.expensesTotal)) + '</div></div>' +
+      '<div class="stat"><div class="t">Net (Expenses ke baad)</div><div class="v">' + esc(money(r.netAfterExpenses)) + '</div></div>' +
+      '</div>' +
+      (showDiscount ? '<div class="card"><h2>Discount — Bill-wise</h2>' + billRows(r.discountRows) + '</div>' : '') +
+      (showDelivery ? '<div class="card"><h2>Delivery Charges — Bill-wise</h2>' + billRows(r.deliveryRows) + '</div>' : '') +
+      '<div class="card"><h2>Product-wise Sale</h2>' + rows(r.productRows, function (p) {
+        return '<div class="row"><span class="l">' + esc(p.name) + ' <span class="muted">x' + p.qty + '</span></span><span class="r">' + esc(money(p.amount)) + '</span></div>';
+      }) + '</div>' +
+      '<div class="card"><h2>Returns</h2>' + rows(r.returnRows, function (x) {
+        return '<div class="row"><span class="l">' + esc(x.name) + ' x' + x.qty + ' <span class="muted">' + esc(x.billNo) + '</span></span><span class="r">-' + esc(money(x.refund)) + '</span></div>';
+      }) + '</div>' +
+      '<div class="card"><h2>Expenses — Paisa Kahan Gaya</h2>' + rows(r.expenseRows, function (x) {
+        return '<div class="row"><span class="l">' + esc(x.title) + ' <span class="muted">' + esc(x.category) + (x.method ? ' — ' + esc(x.method) : '') + '</span></span><span class="r">-' + esc(money(x.amount)) + '</span></div>';
+      }) + '</div>' +
+      '<div class="card"><h2>Baqi Quantity (Stock)</h2>' + rows(r.stockRows, function (x) {
+        return '<div class="row"><span class="l">' + esc(x.name) + '</span><span class="r">' + esc(x.remaining != null ? x.remaining : (x.baqi != null ? x.baqi : x.qty)) + '</span></div>';
+      }) + '</div>';
+    var a = $('tg-discount'), b = $('tg-delivery');
+    if (a) a.addEventListener('click', function () { showDiscount = !showDiscount; render(); });
+    if (b) b.addEventListener('click', function () { showDelivery = !showDelivery; render(); });
+  }
+
+  function load() {
+    var t = token();
+    if (!t) { $('setup').style.display = 'block'; $('app').style.display = 'none'; return; }
+    $('setup').style.display = 'none'; $('app').style.display = 'block';
+    fetch('https://api.github.com/repos/' + REPO + '/contents/' + FILE, {
+      headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github.raw+json' },
+      cache: 'no-store'
+    }).then(function (res) {
+      if (res.status === 401 || res.status === 403) throw new Error('Token ghalat hai — dobara dalein');
+      if (res.status === 404) throw new Error('Report abhi nahi aayi — POS mein token daal kar Sync karein');
+      if (!res.ok) throw new Error('Report load nahi hui — internet check karein');
+      return res.json();
+    }).then(function (json) {
+      data = json;
+      var sel = $('branch'), cur = sel.value;
+      sel.innerHTML = (data.branches || [{ id: 'all', name: 'All Branches' }]).map(function (b) {
+        return '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>';
+      }).join('');
+      if (cur) sel.value = cur;
+      if (!$('date').value) $('date').value = today();
+      var upd = data.updatedAt ? new Date(data.updatedAt) : null;
+      var fresh = upd && (Date.now() - upd.getTime() < 5 * 60 * 1000);
+      $('dot').className = 'dot' + (fresh ? '' : ' off');
+      $('live-text').textContent = upd ? ('Aakhri update: ' + upd.toLocaleString('en-GB')) : 'Live hai';
+      render();
+    }).catch(function (e) {
+      $('dot').className = 'dot off';
+      $('live-text').textContent = e.message;
+      $('setup').style.display = 'block'; $('setup-err').textContent = e.message;
+    });
+  }
+
+  $('save-token').addEventListener('click', function () {
+    var t = cleanToken($('token').value);
+    if (!t) { $('setup-err').textContent = 'Pehle token dalein'; return; }
+    try { localStorage.setItem('raraLiveToken', t); } catch (e) {}
+    $('token').value = ''; load();
+  });
+  $('logout').addEventListener('click', function () {
+    try { localStorage.removeItem('raraLiveToken'); } catch (e) {}
+    data = null; load();
+  });
+  $('refresh').addEventListener('click', load);
+  $('date').addEventListener('change', render);
+  $('branch').addEventListener('change', render);
+  load();
+  setInterval(load, 15000);
+})();
+</script>
+</body>
+</html>
