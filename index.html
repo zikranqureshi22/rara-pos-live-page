@@ -55,6 +55,18 @@
   #drawer button{text-align:left;background:#241708;color:#fff7ea;border:1px solid #6b4a22}
   #shade{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:65;display:none}
   #shade.open{display:block}
+
+  .billbtn{display:block;text-align:left;background:#241708;color:#fff7ea;border:1px solid #6b4a22}
+  .billbtn .muted{color:#d8c3a5}
+  .thermal{background:#fff;color:#111;max-width:340px;margin:12px auto;padding:18px 16px;border-radius:6px;font-size:14px;box-shadow:0 4px 24px rgba(0,0,0,.5)}
+  .thermal .logo{background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;text-align:center;padding:14px;font-size:24px}
+  .thermal .c{text-align:center}
+  .thermal .line{border-top:1px dashed #555;margin:10px 0}
+  .thermal table{width:100%;border-collapse:collapse}
+  .thermal td{padding:3px 0;vertical-align:top}
+  .thermal .r{text-align:right;white-space:nowrap}
+  .thermal .b{font-weight:800}
+  .viewtitle{font-size:22px;font-weight:800;margin:6px 0 2px}
 </style>
 </head>
 <body>
@@ -63,19 +75,20 @@
 <nav id="drawer">
 <h2>RARA</h2>
 <div class="sub">Fragrance / Fashions</div>
-<button data-go="sec-dashboard">Dashboard</button>
-<button data-go="sec-account">Account</button>
-<button data-go="sec-stock">Stock</button>
-<button data-go="sec-delivery">Delivery</button>
-<button data-go="sec-products">Product-wise Sale</button>
-<button data-go="sec-returns">Returns</button>
-<button data-go="sec-expenses">Expenses</button>
+<button data-view="dashboard">Dashboard</button>
+<button data-view="account">Account</button>
+<button data-view="bills">Bills</button>
+<button data-view="stock">Stock</button>
+<button data-view="delivery">Delivery</button>
+<button data-view="products">Product-wise Sale</button>
+<button data-view="returns">Returns</button>
+<button data-view="expenses">Expenses</button>
 <button id="drawer-close">Band Karein</button>
 </nav>
 <div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
 <h1>R A R A</h1>
 <div class="sub">Fragrance / Fashions</div>
-<div class="sub">RARA POS — v1.1.15 · LIVE REPORT — CEO</div>
+<div class="sub">RARA POS — v1.1.16 · LIVE REPORT — CEO</div>
 
 <div id="setup" class="card" style="display:none">
   <h2>Pehli dafa setup</h2>
@@ -104,7 +117,7 @@
   'use strict';
   var REPO = 'zikranqureshi22/rara-live-report';
   var FILE = 'live-report.json';
-  var data = null, showDiscount = false, showDelivery = false;
+  var data = null;
   function $(id) { return document.getElementById(id); }
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function money(n) { return 'Rs ' + (Number(n) || 0).toLocaleString('en-PK', { maximumFractionDigits: 0 }); }
@@ -122,51 +135,178 @@
     });
   }
 
-  function render() {
-    if (!data) return;
+  function hasProfit(r) { return r && r.totalProfit != null && r.totalCost != null; }
+  function profitNote(r) {
+    if (!hasProfit(r)) return '<div class="card"><p class="muted">CEO Profit dekhne ke liye laptop POS update karein (v1.1.16), phir POS mein Abhi Sync dabayein.</p></div>';
+    return r.costZero ? '<div class="card"><p class="muted">Note: kuch products ki Purchase Price (cost) abhi 0 hai — unka profit zyada dikh sakta hai. Laptop POS mein Products &gt; Edit se asal cost enter karein.</p></div>' : '';
+  }
+  var view = 'dashboard', billReturnTo = 'bills', openBillNo = null;
+  function currentReport() {
     var date = $('date').value || today();
     var branch = $('branch').value || 'all';
-    var r = (data.reports || []).find(function (x) { return x.date === date && String(x.branchId) === String(branch); });
-    if (!r) { $('content').innerHTML = '<div class="card">Is tareekh ki report abhi nahi aayi.</div>'; return; }
-    $('content').innerHTML =
-      '<div class="grid" id="sec-dashboard">' +
-      '<div class="stat big"><div class="t">Aaj ki Sale (Grand Total) — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
-      '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
-      '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
-      '<div class="stat"><div class="t">Discount</div><div class="v">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</div>' +
-        '<button id="tg-discount">' + (showDiscount ? 'Bill-wise chhupayein' : 'Bill-wise dekhein') + '</button></div>' +
-      '<div class="stat"><div class="t">Delivery Charges</div><div class="v">+' + esc(money(r.deliveryCharges)) + '</div>' +
-        '<button id="tg-delivery">' + (showDelivery ? 'Bill-wise chhupayein' : 'Bill-wise dekhein') + '</button></div>' +
-      '<div class="stat"><div class="t">Expenses</div><div class="v">-' + esc(money(r.expensesTotal)) + '</div></div>' +
-      '<div class="stat"><div class="t">Net (Expenses ke baad)</div><div class="v">' + esc(money(r.netAfterExpenses)) + '</div></div>' +
-      '</div>' +
-      '<div class="card" id="sec-account"><h2>Account</h2>' +
+    return (data.reports || []).find(function (x) { return x.date === date && String(x.branchId) === String(branch); });
+  }
+  function salesOf(r) {
+    if (!r) return null;
+    var list = Array.isArray(r.salesRows) ? r.salesRows : null;
+    if ((!list || !list.length) && String(r.branchId) !== 'all' && data && Array.isArray(data.reports)) {
+      // Naye snapshot mein bills sirf All Branches report mein hain
+      // (file size ke liye) — branch ke bills wahi se filter karo.
+      var allR = data.reports.find(function (x) { return x.date === r.date && String(x.branchId) === 'all'; });
+      if (allR && Array.isArray(allR.salesRows)) {
+        list = allR.salesRows.filter(function (b) { return String(b.branchId) === String(r.branchId); });
+      }
+    }
+    if (!list) return null;
+    return list.slice().sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+  }
+  function noBillsMsg() {
+    return '<div class="card"><h2>Bill abhi nahi aa raha</h2><p class="muted">Bill dekhne ke liye laptop POS update karein (v1.1.16), phir POS mein Abhi Sync dabayein.</p></div>';
+  }
+  function billButton(b) {
+    return '<button class="billbtn" data-bill="' + esc(b.billNo) + '">' +
+      '<b>' + esc(b.customer || 'Customer') + '</b> — ' + esc(money(b.total)) +
+      '<br><span class="muted">' + esc(b.billNo) + ' · ' + esc(b.paymentMethod || 'Cash') +
+      (b.phone ? ' · ' + esc(b.phone) : '') + '</span></button>';
+  }
+  function thermalBill(b) {
+    var d = b.date ? new Date(b.date) : null;
+    var when = d && !isNaN(d) ? d.toLocaleString('en-GB') : esc(b.date || '');
+    var items = (b.items || []).map(function (it) {
+      return '<tr><td>' + esc(it.name) + '<br><small>' + it.qty + ' x ' + esc(money(it.price)) +
+        (it.discount ? ' (Disc -' + esc(money(it.discount)) + ')' : '') + '</small></td>' +
+        '<td class="r">' + esc(money(it.amount)) + '</td></tr>';
+    }).join('');
+    return '<button id="bill-back">← Wapas</button>' +
+      '<div class="thermal"><div class="logo">RARA</div>' +
+      '<div class="c">Fragrance / Fashions</div>' +
+      (b.branchAddress ? '<div class="c">' + esc(b.branchAddress) + '</div>' : '') +
+      '<div class="line"></div>' +
+      '<div>Bill No: <b>' + esc(b.billNo) + '</b></div>' +
+      '<div>Date: ' + esc(when) + '</div>' +
+      (b.cashier ? '<div>Cashier: ' + esc(b.cashier) + '</div>' : '') +
+      (b.customer ? '<div>Customer: ' + esc(b.customer) + (b.phone ? ' (' + esc(b.phone) + ')' : '') + '</div>' : '') +
+      '<div class="line"></div><table>' + items + '</table><div class="line"></div><table>' +
+      '<tr><td>Subtotal</td><td class="r">' + esc(money(b.subtotal)) + '</td></tr>' +
+      (b.discount ? '<tr><td>Discount</td><td class="r">-' + esc(money(b.discount)) + '</td></tr>' : '') +
+      (b.deliveryCharges ? '<tr><td>Delivery Charges</td><td class="r">+' + esc(money(b.deliveryCharges)) + '</td></tr>' : '') +
+      '<tr><td class="b">Total</td><td class="r b">' + esc(money(b.total)) + '</td></tr>' +
+      '<tr><td>Payment (' + esc(b.paymentMethod || 'Cash') + ')</td><td class="r">' + esc(money(b.paid != null ? b.paid : b.total)) + '</td></tr>' +
+      '<tr><td class="b">Balance</td><td class="r b">' + esc(money(b.balance || 0)) + '</td></tr>' +
+      '</table><div class="line"></div><div class="c">Thank you for shopping at RARA!</div></div>' +
+      (b.profit != null
+        ? '<div class="card"><h2>CEO Profit</h2>' +
+          '<p class="muted">Ye sirf CEO ke liye hai — customer bill ka hissa nahi.</p>' +
+          '<div class="row"><span class="l">Cost</span><span class="r">' + esc(money(b.cost)) + '</span></div>' +
+          '<div class="row"><span class="l"><b>CEO Profit</b></span><span class="r">' + esc(money(b.profit)) + '</span></div></div>'
+        : '<div class="card"><p class="muted">CEO Profit dekhne ke liye laptop POS update karein (v1.1.16), phir Abhi Sync dabayein.</p></div>');
+  }
+  function accountView(r) {
+    var sales = salesOf(r);
+    var head = '<div class="viewtitle">Account</div>' +
+      '<div class="card">' +
       '<div class="row"><span class="l">Product Sale</span><span class="r">' + esc(money(r.productTotal)) + '</span></div>' +
       '<div class="row"><span class="l">Discount</span><span class="r">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</span></div>' +
       '<div class="row"><span class="l">Delivery Charges</span><span class="r">+' + esc(money(r.deliveryCharges)) + '</span></div>' +
       '<div class="row"><span class="l">Returns</span><span class="r">-' + esc(money(r.refundTotal)) + '</span></div>' +
       '<div class="row"><span class="l">Expenses</span><span class="r">-' + esc(money(r.expensesTotal)) + '</span></div>' +
       '<div class="row"><span class="l"><b>Grand Total</b></span><span class="r">' + esc(money(r.grandTotal)) + '</span></div>' +
-      '<div class="row"><span class="l"><b>Net (Expenses ke baad)</b></span><span class="r">' + esc(money(r.netAfterExpenses)) + '</span></div></div>' +
-      '<div class="card"><h2>Discount — Bill-wise</h2>' + billRows(r.discountRows) + '</div>' +
-      '<div class="card" id="sec-delivery"><h2>Delivery — Bill-wise</h2>' +
-      '<div class="row"><span class="l"><b>Total Delivery Charges</b></span><span class="r">' + esc(money(r.deliveryCharges)) + '</span></div>' +
-      billRows(r.deliveryRows) + '</div>' +
-      '<div class="card" id="sec-products"><h2>Product-wise Sale</h2>' + rows(r.productRows, function (p) {
-        return '<div class="row"><span class="l">' + esc(p.name) + ' <span class="muted">x' + p.qty + '</span></span><span class="r">' + esc(money(p.amount)) + '</span></div>';
-      }) + '</div>' +
-      '<div class="card" id="sec-returns"><h2>Returns</h2>' + rows(r.returnRows, function (x) {
-        return '<div class="row"><span class="l">' + esc(x.name) + ' x' + x.qty + ' <span class="muted">' + esc(x.billNo) + '</span></span><span class="r">-' + esc(money(x.refund)) + '</span></div>';
-      }) + '</div>' +
-      '<div class="card" id="sec-expenses"><h2>Expenses — Paisa Kahan Gaya</h2>' + rows(r.expenseRows, function (x) {
-        return '<div class="row"><span class="l">' + esc(x.title) + ' <span class="muted">' + esc(x.category) + (x.method ? ' — ' + esc(x.method) : '') + '</span></span><span class="r">-' + esc(money(x.amount)) + '</span></div>';
-      }) + '</div>' +
-      '<div class="card" id="sec-stock"><h2>Stock — Baqi Quantity</h2>' + rows(r.stockRows, function (x) {
+      '<div class="row"><span class="l"><b>Net (Expenses ke baad)</b></span><span class="r">' + esc(money(r.netAfterExpenses)) + '</span></div>' +
+      (hasProfit(r)
+        ? '<div class="row"><span class="l">CEO Cost</span><span class="r">' + esc(money(r.totalCost)) + '</span></div>' +
+          '<div class="row"><span class="l"><b>CEO Profit</b></span><span class="r">' + esc(money(r.totalProfit)) + '</span></div>'
+        : '') + '</div>' + profitNote(r);
+    if (!sales) return head + noBillsMsg();
+    var order = ['Cash', 'JazzCash', 'Easypaisa', 'Card', 'Bank'];
+    var groups = {};
+    sales.forEach(function (b) {
+      var m = b.paymentMethod || 'Cash';
+      if (!groups[m]) groups[m] = [];
+      groups[m].push(b);
+    });
+    var names = order.filter(function (m) { return groups[m]; })
+      .concat(Object.keys(groups).filter(function (m) { return order.indexOf(m) < 0; }));
+    if (!names.length) return head + '<div class="card">Is tareekh ka koi bill nahi hai.</div>';
+    return head + names.map(function (m) {
+      var total = groups[m].reduce(function (a, b) { return a + (Number(b.total) || 0); }, 0);
+      return '<div class="card"><h2>' + esc(m) + ' — ' + esc(money(total)) +
+        ' <span class="muted">(' + groups[m].length + ' bill)</span></h2>' +
+        groups[m].map(billButton).join('') + '</div>';
+    }).join('');
+  }
+  function billsView(r) {
+    var sales = salesOf(r);
+    if (!sales) return '<div class="viewtitle">Bills</div>' + noBillsMsg();
+    if (!sales.length) return '<div class="viewtitle">Bills</div><div class="card">Is tareekh ka koi bill nahi hai.</div>';
+    return '<div class="viewtitle">Bills</div><div class="card"><h2>Saare Bills (' + sales.length + ')</h2>' +
+      sales.map(billButton).join('') + '</div>';
+  }
+  function render() {
+    if (!data) return;
+    var r = currentReport();
+    if (!r) {
+      var range = data && data.fromDate ? ' Data ' + esc(data.fromDate) + ' se ' + esc(data.toDate || '') + ' tak hai — is range mein tareekh select karein.' : '';
+      $('content').innerHTML = '<div class="card">Is tareekh ki report nahi hai.' + range + '</div>';
+      return;
+    }
+    var html = '';
+    if (view === 'bill') {
+      var sales = salesOf(r) || [];
+      var b = sales.find(function (x) { return String(x.billNo) === String(openBillNo); });
+      html = b ? thermalBill(b) : noBillsMsg();
+    } else if (view === 'account') {
+      html = accountView(r);
+    } else if (view === 'bills') {
+      html = billsView(r);
+    } else if (view === 'stock') {
+      html = '<div class="viewtitle">Stock</div><div class="card"><h2>Stock — Baqi Quantity</h2>' + rows(r.stockRows, function (x) {
         return '<div class="row"><span class="l">' + esc(x.name) + '</span><span class="r">' + esc(x.remaining != null ? x.remaining : (x.baqi != null ? x.baqi : x.qty)) + '</span></div>';
       }) + '</div>';
-    var a = $('tg-discount'), b = $('tg-delivery');
-    if (a) a.addEventListener('click', function () { showDiscount = !showDiscount; render(); });
-    if (b) b.addEventListener('click', function () { showDelivery = !showDelivery; render(); });
+    } else if (view === 'delivery') {
+      html = '<div class="viewtitle">Delivery</div><div class="card"><h2>Delivery — Bill-wise</h2>' +
+        '<div class="row"><span class="l"><b>Total Delivery Charges</b></span><span class="r">' + esc(money(r.deliveryCharges)) + '</span></div>' +
+        billRows(r.deliveryRows) + '</div>';
+    } else if (view === 'products') {
+      html = '<div class="viewtitle">Product-wise Sale</div><div class="card">' + rows(r.productRows, function (p) {
+        return '<div class="row"><span class="l">' + esc(p.name) + ' <span class="muted">x' + p.qty + '</span>' +
+          (p.profit != null ? '<br><span class="muted">Cost ' + esc(money(p.cost)) + ' · CEO Profit ' + esc(money(p.profit)) + '</span>' : '') +
+          '</span><span class="r">' + esc(money(p.amount)) + '</span></div>';
+      }) +
+      (hasProfit(r) ? '<div class="row"><span class="l"><b>Total Cost</b></span><span class="r">' + esc(money(r.totalCost)) + '</span></div>' +
+        '<div class="row"><span class="l"><b>Total CEO Profit</b></span><span class="r">' + esc(money(r.totalProfit)) + '</span></div>' : '') +
+      '</div>' + profitNote(r);
+    } else if (view === 'returns') {
+      html = '<div class="viewtitle">Returns</div><div class="card">' + rows(r.returnRows, function (x) {
+        return '<div class="row"><span class="l">' + esc(x.name) + ' x' + x.qty + ' <span class="muted">' + esc(x.billNo) + '</span></span><span class="r">-' + esc(money(x.refund)) + '</span></div>';
+      }) + '</div>';
+    } else if (view === 'expenses') {
+      html = '<div class="viewtitle">Expenses</div><div class="card"><h2>Expenses — Paisa Kahan Gaya</h2>' + rows(r.expenseRows, function (x) {
+        return '<div class="row"><span class="l">' + esc(x.title) + ' <span class="muted">' + esc(x.category) + (x.method ? ' — ' + esc(x.method) : '') + '</span></span><span class="r">-' + esc(money(x.amount)) + '</span></div>';
+      }) + '</div>';
+    } else {
+      html = '<div class="viewtitle">Dashboard</div><div class="grid">' +
+        '<div class="stat big"><div class="t">Aaj ki Sale (Grand Total) — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
+        (hasProfit(r)
+          ? '<div class="stat"><div class="t">Aaj ka Profit (CEO)</div><div class="v">' + esc(money(r.totalProfit)) + '</div><div class="muted">cost = Purchase Price</div></div>' +
+            '<div class="stat"><div class="t">Aaj ki Cost (CEO)</div><div class="v">' + esc(money(r.totalCost)) + '</div></div>'
+          : '') +
+        '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
+        '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
+        '<div class="stat"><div class="t">Discount</div><div class="v">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</div></div>' +
+        '<div class="stat"><div class="t">Delivery Charges</div><div class="v">+' + esc(money(r.deliveryCharges)) + '</div></div>' +
+        '<div class="stat"><div class="t">Expenses</div><div class="v">-' + esc(money(r.expensesTotal)) + '</div></div>' +
+        '<div class="stat"><div class="t">Net (Expenses ke baad)</div><div class="v">' + esc(money(r.netAfterExpenses)) + '</div></div>' +
+        '</div>' + profitNote(r);
+    }
+    $('content').innerHTML = html;
+    Array.prototype.forEach.call(document.querySelectorAll('button[data-bill]'), function (btn) {
+      btn.addEventListener('click', function () {
+        billReturnTo = view; openBillNo = btn.getAttribute('data-bill'); view = 'bill'; render();
+        window.scrollTo(0, 0);
+      });
+    });
+    var back = $('bill-back');
+    if (back) back.addEventListener('click', function () { view = billReturnTo; render(); window.scrollTo(0, 0); });
   }
 
   function load() {
@@ -189,6 +329,8 @@
       }).join('');
       if (cur) sel.value = cur;
       if (!$('date').value) $('date').value = today();
+      var allDates = (data.reports || []).map(function (x) { return x.date; }).filter(Boolean).sort();
+      if (allDates.length) { $('date').min = allDates[0]; $('date').max = allDates[allDates.length - 1]; }
       var upd = data.updatedAt ? new Date(data.updatedAt) : null;
       var fresh = upd && (Date.now() - upd.getTime() < 5 * 60 * 1000);
       $('dot').className = 'dot' + (fresh ? '' : ' off');
@@ -218,8 +360,8 @@
   $('burger').addEventListener('click',function(){drawer(true);});
   $('shade').addEventListener('click',function(){drawer(false);});
   $('drawer-close').addEventListener('click',function(){drawer(false);});
-  Array.prototype.forEach.call(document.querySelectorAll('#drawer button[data-go]'),function(b){
-    b.addEventListener('click',function(){ drawer(false); var el=$(b.getAttribute('data-go')); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); });
+  Array.prototype.forEach.call(document.querySelectorAll('#drawer button[data-view]'),function(b){
+    b.addEventListener('click',function(){ drawer(false); view=b.getAttribute('data-view'); render(); window.scrollTo(0,0); });
   });
   load();
   setInterval(load, 15000);
