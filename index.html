@@ -326,30 +326,20 @@
   }
   function accountView(r) {
     var sales = salesOf(r);
-    var head = '<div class="viewtitle">Account</div>' +
-      '<div class="card">' +
-      '<div class="row"><span class="l">Product Sale</span><span class="r">' + esc(money(r.productTotal)) + '</span></div>' +
-      '<div class="row"><span class="l">Discount</span><span class="r">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</span></div>' +
-      '<div class="row"><span class="l">Delivery Charges</span><span class="r">+' + esc(money(r.deliveryCharges)) + '</span></div>' +
-      '<div class="row"><span class="l">Returns</span><span class="r">-' + esc(money(r.refundTotal)) + '</span></div>' +
-      '<div class="row"><span class="l">Expenses</span><span class="r">-' + esc(money(r.expensesTotal)) + '</span></div>' +
-      '<div class="row"><span class="l"><b>Grand Total</b></span><span class="r">' + esc(money(r.grandTotal)) + '</span></div>' +
-      '<div class="row"><span class="l"><b>Net (Expenses ke baad)</b></span><span class="r">' + esc(money(r.netAfterExpenses)) + '</span></div>' +
-      (hasProfit(r)
-        ? '<div class="row"><span class="l">CEO Cost</span><span class="r">' + esc(money(r.totalCost)) + '</span></div>' +
-          '<div class="row"><span class="l"><b>CEO Profit</b></span><span class="r">' + esc(money(r.totalProfit)) + '</span></div>'
-        : '') + '</div>' + profitNote(r);
+    var head = '<div class="viewtitle">Account</div>';
     if (!sales) return head + noBillsMsg();
-    var order = ['Cash', 'JazzCash', 'Easypaisa', 'Card', 'Bank'];
+    var order = ['JazzCash', 'Easypaisa', 'Card', 'Bank'];
     var groups = {};
     sales.forEach(function (b) {
-      var m = b.paymentMethod || 'Cash';
+      var m = String(b.paymentMethod || 'Cash').trim();
+      // Account mein sirf account-payment bills — Cash wale Bills section mein rahenge
+      if (!m || m.toLowerCase() === 'cash') return;
       if (!groups[m]) groups[m] = [];
       groups[m].push(b);
     });
     var names = order.filter(function (m) { return groups[m]; })
       .concat(Object.keys(groups).filter(function (m) { return order.indexOf(m) < 0; }));
-    if (!names.length) return head + '<div class="card">Is range ka koi bill nahi hai.</div>';
+    if (!names.length) return head + '<div class="card">Is range mein account payment (JazzCash/Easypaisa/Card/Bank) ka koi bill nahi hai.</div>';
     return head + names.map(function (m) {
       var total = groups[m].reduce(function (a, b) { return a + (Number(b.total) || 0); }, 0);
       return '<div class="card"><h2>' + esc(m) + ' — ' + esc(money(total)) +
