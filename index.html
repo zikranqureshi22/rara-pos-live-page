@@ -67,6 +67,9 @@
   .thermal .r{text-align:right;white-space:nowrap}
   .thermal .b{font-weight:800}
   .viewtitle{font-size:22px;font-weight:800;margin:6px 0 2px}
+  .quickrow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}
+  .quickrow button{margin:0;padding:11px 4px;font-size:14px;background:#241708;color:#fff7ea;border:1px solid #6b4a22}
+  .daterow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 </style>
 </head>
 <body>
@@ -102,8 +105,15 @@
 <div id="app" style="display:none">
   <div class="card">
     <div class="live"><span id="dot" class="dot off"></span><span id="live-text">Report load ho rahi hai…</span></div>
-    <label>Tareekh</label>
-    <input id="date" type="date">
+    <div class="daterow">
+      <div><label>Start Tareekh</label><input id="date-start" type="date"></div>
+      <div><label>End Tareekh</label><input id="date-end" type="date"></div>
+    </div>
+    <div class="quickrow">
+      <button type="button" id="q-today">Aaj</button>
+      <button type="button" id="q-month">Is Mahine</button>
+      <button type="button" id="q-all">Start se Aaj tak</button>
+    </div>
     <label>Branch</label>
     <select id="branch"><option value="all">All Branches</option></select>
     <button id="refresh">Abhi Refresh Karein</button>
@@ -124,6 +134,56 @@
   function cleanToken(t){ t=String(t||'').replace(/[\s\u200b\u200c\u200d\ufeff'"]/g,''); var m=t.match(/(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)/); return m?m[1]:t; }
   function token() { try { return cleanToken(localStorage.getItem('raraLiveToken') || ''); } catch (e) { return ''; } }
   function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  var cachedAt = null, cachedEtag = null, fetching = false;
+  function idb(mode, fn) {
+    return new Promise(function (resolve) {
+      try {
+        var req = indexedDB.open('rara-pos-cache', 1);
+        req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+        req.onerror = function () { resolve(null); };
+        req.onsuccess = function () {
+          try {
+            var tx = req.result.transaction('kv', mode);
+            var st = tx.objectStore('kv');
+            var r = fn(st);
+            tx.oncomplete = function () { resolve(r && r.result !== undefined ? r.result : true); };
+            tx.onerror = function () { resolve(null); };
+          } catch (e) { resolve(null); }
+        };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function cacheGet() {
+    return idb('readonly', function (st) { return st.get('snapshot'); }).then(function (v) {
+      if (v) return v;
+      try { var raw = localStorage.getItem('raraLiveSnapshot'); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+    });
+  }
+  function cacheSet(entry) {
+    return idb('readwrite', function (st) { return st.put(entry, 'snapshot'); }).then(function (ok) {
+      if (!ok) { try { localStorage.setItem('raraLiveSnapshot', JSON.stringify(entry)); } catch (e) {} }
+    });
+  }
+  function cacheClear() {
+    idb('readwrite', function (st) { return st.delete('snapshot'); });
+    try { localStorage.removeItem('raraLiveSnapshot'); } catch (e) {}
+  }
+  function fmtWhen(ts) {
+    var d = ts ? new Date(ts) : null;
+    return d && !isNaN(d) ? d.toLocaleString('en-GB') : '';
+  }
+  function setLive(offline) {
+    var upd = data && data.updatedAt ? new Date(data.updatedAt) : null;
+    var fresh = !offline && upd && (Date.now() - upd.getTime() < 5 * 60 * 1000);
+    $('dot').className = 'dot' + (fresh ? '' : ' off');
+    if (offline) {
+      $('live-text').textContent = 'Offline — aakhri data ' + fmtWhen(cachedAt || (data && data.updatedAt));
+    } else if (upd) {
+      $('live-text').textContent = 'Aakhri update: ' + upd.toLocaleString('en-GB');
+    } else {
+      $('live-text').textContent = 'Live hai';
+    }
+  }
 
   function rows(list, fmt) {
     if (!list || !list.length) return '<div class="row"><span class="l muted">Kuch nahi hai</span></div>';
@@ -141,24 +201,87 @@
     return r.costZero ? '<div class="card"><p class="muted">Note: kuch products ki Purchase Price (cost) abhi 0 hai — unka profit zyada dikh sakta hai. Laptop POS mein Products &gt; Edit se asal cost enter karein.</p></div>' : '';
   }
   var view = 'dashboard', billReturnTo = 'bills', openBillNo = null;
-  function currentReport() {
-    var date = $('date').value || today();
-    var branch = $('branch').value || 'all';
-    return (data.reports || []).find(function (x) { return x.date === date && String(x.branchId) === String(branch); });
+  function rangeDates() {
+    var a = $('date-start').value || today();
+    var b = $('date-end').value || today();
+    if (a > b) { var t = a; a = b; b = t; }
+    return { start: a, end: b };
   }
+  function rangeLabel() {
+    var rg = rangeDates();
+    return rg.start === rg.end ? rg.start : (rg.start + ' se ' + rg.end + ' tak');
+  }
+  function num(v) { return Number(v) || 0; }
+  function aggregate() {
+    if (!data || !Array.isArray(data.reports)) return null;
+    var rg = rangeDates();
+    var branch = String($('branch').value || 'all');
+    var reps = data.reports.filter(function (x) {
+      return x.date >= rg.start && x.date <= rg.end && String(x.branchId) === branch;
+    }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    if (!reps.length) return null;
+    var r = {
+      date: rg.start, startDate: rg.start, endDate: rg.end, branchId: branch,
+      bills: 0, totalQty: 0, productTotal: 0, deliveryCharges: 0, refundTotal: 0,
+      expensesTotal: 0, grandTotal: 0, netAfterExpenses: 0,
+      productRows: [], discountRows: [], deliveryRows: [], returnRows: [], expenseRows: [],
+      stockRows: [], salesRows: null, costZero: false
+    };
+    var hasP = false, totalCost = 0, totalProfit = 0;
+    var prodMap = {};
+    reps.forEach(function (x) {
+      r.bills += num(x.bills); r.totalQty += num(x.totalQty);
+      r.productTotal += num(x.productTotal); r.deliveryCharges += num(x.deliveryCharges);
+      r.refundTotal += num(x.refundTotal); r.expensesTotal += num(x.expensesTotal);
+      r.grandTotal += num(x.grandTotal); r.netAfterExpenses += num(x.netAfterExpenses);
+      if (x.costZero) r.costZero = true;
+      if (x.totalProfit != null && x.totalCost != null) { hasP = true; totalCost += num(x.totalCost); totalProfit += num(x.totalProfit); }
+      (x.discountRows || []).forEach(function (d) { r.discountRows.push(d); });
+      (x.deliveryRows || []).forEach(function (d) { r.deliveryRows.push(d); });
+      (x.returnRows || []).forEach(function (d) { r.returnRows.push(d); });
+      (x.expenseRows || []).forEach(function (d) { r.expenseRows.push(d); });
+      (x.productRows || []).forEach(function (p) {
+        var key = String(p.name || '');
+        if (!prodMap[key]) prodMap[key] = { name: p.name, qty: 0, amount: 0, cost: 0, profit: 0, hasProfit: false };
+        prodMap[key].qty += num(p.qty); prodMap[key].amount += num(p.amount);
+        if (p.profit != null) { prodMap[key].hasProfit = true; prodMap[key].cost += num(p.cost); prodMap[key].profit += num(p.profit); }
+      });
+    });
+    if (hasP) { r.totalCost = totalCost; r.totalProfit = totalProfit; }
+    r.productRows = Object.keys(prodMap).map(function (k) {
+      var p = prodMap[k];
+      if (!p.hasProfit) { delete p.cost; delete p.profit; }
+      delete p.hasProfit;
+      return p;
+    }).sort(function (a, b) { return b.amount - a.amount; });
+    // Bills: snapshot mein salesRows sirf All Branches report mein hain
+    var allReps = data.reports.filter(function (x) {
+      return x.date >= rg.start && x.date <= rg.end && String(x.branchId) === 'all';
+    });
+    var anySales = allReps.some(function (x) { return Array.isArray(x.salesRows); });
+    if (anySales) {
+      var seen = {}, list = [];
+      allReps.forEach(function (x) {
+        (x.salesRows || []).forEach(function (b) {
+          if (branch !== 'all' && String(b.branchId) !== branch) return;
+          var key = String(b.billNo) + '|' + String(b.date || x.date);
+          if (seen[key]) return;
+          seen[key] = 1; list.push(b);
+        });
+      });
+      r.salesRows = list.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    }
+    // Stock hamesha current (sab se nayi report), range ka purana nahi
+    var latest = data.reports.filter(function (x) { return String(x.branchId) === branch; })
+      .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); })[0];
+    r.stockRows = latest ? (latest.stockRows || []) : [];
+    r.stockDate = latest ? latest.date : '';
+    return r;
+  }
+  function currentReport() { return aggregate(); }
   function salesOf(r) {
     if (!r) return null;
-    var list = Array.isArray(r.salesRows) ? r.salesRows : null;
-    if ((!list || !list.length) && String(r.branchId) !== 'all' && data && Array.isArray(data.reports)) {
-      // Naye snapshot mein bills sirf All Branches report mein hain
-      // (file size ke liye) — branch ke bills wahi se filter karo.
-      var allR = data.reports.find(function (x) { return x.date === r.date && String(x.branchId) === 'all'; });
-      if (allR && Array.isArray(allR.salesRows)) {
-        list = allR.salesRows.filter(function (b) { return String(b.branchId) === String(r.branchId); });
-      }
-    }
-    if (!list) return null;
-    return list.slice().sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    return Array.isArray(r.salesRows) ? r.salesRows : null;
   }
   function noBillsMsg() {
     return '<div class="card"><h2>Bill abhi nahi aa raha</h2><p class="muted">Bill dekhne ke liye laptop POS update karein (v1.1.16), phir POS mein Abhi Sync dabayein.</p></div>';
@@ -167,7 +290,7 @@
     return '<button class="billbtn" data-bill="' + esc(b.billNo) + '">' +
       '<b>' + esc(b.customer || 'Customer') + '</b> — ' + esc(money(b.total)) +
       '<br><span class="muted">' + esc(b.billNo) + ' · ' + esc(b.paymentMethod || 'Cash') +
-      (b.phone ? ' · ' + esc(b.phone) : '') + '</span></button>';
+      (b.phone ? ' · ' + esc(b.phone) : '') + (b.date ? ' · ' + esc(String(b.date).slice(0, 10)) : '') + '</span></button>';
   }
   function thermalBill(b) {
     var d = b.date ? new Date(b.date) : null;
@@ -226,7 +349,7 @@
     });
     var names = order.filter(function (m) { return groups[m]; })
       .concat(Object.keys(groups).filter(function (m) { return order.indexOf(m) < 0; }));
-    if (!names.length) return head + '<div class="card">Is tareekh ka koi bill nahi hai.</div>';
+    if (!names.length) return head + '<div class="card">Is range ka koi bill nahi hai.</div>';
     return head + names.map(function (m) {
       var total = groups[m].reduce(function (a, b) { return a + (Number(b.total) || 0); }, 0);
       return '<div class="card"><h2>' + esc(m) + ' — ' + esc(money(total)) +
@@ -237,7 +360,7 @@
   function billsView(r) {
     var sales = salesOf(r);
     if (!sales) return '<div class="viewtitle">Bills</div>' + noBillsMsg();
-    if (!sales.length) return '<div class="viewtitle">Bills</div><div class="card">Is tareekh ka koi bill nahi hai.</div>';
+    if (!sales.length) return '<div class="viewtitle">Bills</div><div class="card">Is range ka koi bill nahi hai.</div>';
     return '<div class="viewtitle">Bills</div><div class="card"><h2>Saare Bills (' + sales.length + ')</h2>' +
       sales.map(billButton).join('') + '</div>';
   }
@@ -246,7 +369,7 @@
     var r = currentReport();
     if (!r) {
       var range = data && data.fromDate ? ' Data ' + esc(data.fromDate) + ' se ' + esc(data.toDate || '') + ' tak hai — is range mein tareekh select karein.' : '';
-      $('content').innerHTML = '<div class="card">Is tareekh ki report nahi hai.' + range + '</div>';
+      $('content').innerHTML = '<div class="card">Is range (' + esc(rangeLabel()) + ') ki report nahi hai.' + range + '</div>';
       return;
     }
     var html = '';
@@ -259,7 +382,7 @@
     } else if (view === 'bills') {
       html = billsView(r);
     } else if (view === 'stock') {
-      html = '<div class="viewtitle">Stock</div><div class="card"><h2>Stock — Baqi Quantity</h2>' + rows(r.stockRows, function (x) {
+      html = '<div class="viewtitle">Stock</div><div class="card"><h2>Stock — Baqi Quantity (aaj ki current)</h2><p class="muted">Stock hamesha abhi ki baqi quantity hai, purani tareekh ka nahi.</p>' + rows(r.stockRows, function (x) {
         return '<div class="row"><span class="l">' + esc(x.name) + '</span><span class="r">' + esc(x.remaining != null ? x.remaining : (x.baqi != null ? x.baqi : x.qty)) + '</span></div>';
       }) + '</div>';
     } else if (view === 'delivery') {
@@ -285,10 +408,10 @@
       }) + '</div>';
     } else {
       html = '<div class="viewtitle">Dashboard</div><div class="grid">' +
-        '<div class="stat big"><div class="t">Aaj ki Sale (Grand Total) — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
+        '<div class="stat big"><div class="t">Sale (Grand Total) — ' + esc(rangeLabel()) + ' — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
         (hasProfit(r)
-          ? '<div class="stat"><div class="t">Aaj ka Profit (CEO)</div><div class="v">' + esc(money(r.totalProfit)) + '</div><div class="muted">cost = Purchase Price</div></div>' +
-            '<div class="stat"><div class="t">Aaj ki Cost (CEO)</div><div class="v">' + esc(money(r.totalCost)) + '</div></div>'
+          ? '<div class="stat"><div class="t">Profit (CEO) — ' + esc(rangeLabel()) + '</div><div class="v">' + esc(money(r.totalProfit)) + '</div><div class="muted">cost = Purchase Price</div></div>' +
+            '<div class="stat"><div class="t">Cost (CEO) — ' + esc(rangeLabel()) + '</div><div class="v">' + esc(money(r.totalCost)) + '</div></div>'
           : '') +
         '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
         '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
@@ -309,37 +432,75 @@
     if (back) back.addEventListener('click', function () { view = billReturnTo; render(); window.scrollTo(0, 0); });
   }
 
+  function applyData(json, savedAt) {
+    data = json; cachedAt = savedAt || Date.now();
+    var sel = $('branch'), cur = sel.value;
+    sel.innerHTML = (data.branches || [{ id: 'all', name: 'All Branches' }]).map(function (b) {
+      return '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>';
+    }).join('');
+    if (cur) sel.value = cur;
+    var allDates = (data.reports || []).map(function (x) { return x.date; }).filter(Boolean).sort();
+    var defDate = allDates.length && allDates[allDates.length - 1] < today() ? allDates[allDates.length - 1] : today();
+    if (!$('date-start').value) $('date-start').value = defDate;
+    if (!$('date-end').value) $('date-end').value = defDate;
+    if (allDates.length) {
+      $('date-start').min = allDates[0]; $('date-start').max = allDates[allDates.length - 1];
+      $('date-end').min = allDates[0]; $('date-end').max = allDates[allDates.length - 1];
+      data.fromDate = data.fromDate || allDates[0];
+      data.toDate = data.toDate || allDates[allDates.length - 1];
+    }
+    render();
+  }
+  function fetchFresh(t) {
+    if (fetching) return;
+    fetching = true;
+    var headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github.raw+json' };
+    if (cachedEtag) headers['If-None-Match'] = cachedEtag;
+    fetch('https://api.github.com/repos/' + REPO + '/contents/' + FILE, {
+      headers: headers, cache: 'no-store'
+    }).then(function (res) {
+      if (res.status === 304) { setLive(false); return null; }
+      if (res.status === 401 || res.status === 403) throw new Error('Token ghalat hai — dobara dalein');
+      if (res.status === 404) throw new Error('Report abhi nahi aayi — POS mein token daal kar Sync karein');
+      if (!res.ok) throw new Error('Report load nahi hui — internet check karein');
+      cachedEtag = res.headers.get('ETag') || cachedEtag;
+      return res.json();
+    }).then(function (json) {
+      fetching = false;
+      if (!json) return;
+      var now = Date.now();
+      cacheSet({ data: json, savedAt: now, etag: cachedEtag });
+      applyData(json, now);
+      setLive(false);
+    }).catch(function (e) {
+      fetching = false;
+      if (data) {
+        // Saved data maujood hai — offline wohi mukammal report dikhao
+        setLive(true);
+        render();
+      } else {
+        $('dot').className = 'dot off';
+        $('live-text').textContent = e.message;
+        $('setup').style.display = 'block'; $('setup-err').textContent = e.message;
+      }
+    });
+  }
   function load() {
     var t = token();
     if (!t) { $('setup').style.display = 'block'; $('app').style.display = 'none'; return; }
     $('setup').style.display = 'none'; $('app').style.display = 'block';
-    fetch('https://api.github.com/repos/' + REPO + '/contents/' + FILE, {
-      headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github.raw+json' },
-      cache: 'no-store'
-    }).then(function (res) {
-      if (res.status === 401 || res.status === 403) throw new Error('Token ghalat hai — dobara dalein');
-      if (res.status === 404) throw new Error('Report abhi nahi aayi — POS mein token daal kar Sync karein');
-      if (!res.ok) throw new Error('Report load nahi hui — internet check karein');
-      return res.json();
-    }).then(function (json) {
-      data = json;
-      var sel = $('branch'), cur = sel.value;
-      sel.innerHTML = (data.branches || [{ id: 'all', name: 'All Branches' }]).map(function (b) {
-        return '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>';
-      }).join('');
-      if (cur) sel.value = cur;
-      if (!$('date').value) $('date').value = today();
-      var allDates = (data.reports || []).map(function (x) { return x.date; }).filter(Boolean).sort();
-      if (allDates.length) { $('date').min = allDates[0]; $('date').max = allDates[allDates.length - 1]; }
-      var upd = data.updatedAt ? new Date(data.updatedAt) : null;
-      var fresh = upd && (Date.now() - upd.getTime() < 5 * 60 * 1000);
-      $('dot').className = 'dot' + (fresh ? '' : ' off');
-      $('live-text').textContent = upd ? ('Aakhri update: ' + upd.toLocaleString('en-GB')) : 'Live hai';
-      render();
-    }).catch(function (e) {
-      $('dot').className = 'dot off';
-      $('live-text').textContent = e.message;
-      $('setup').style.display = 'block'; $('setup-err').textContent = e.message;
+    if (data) { fetchFresh(t); return; }
+    // Pehle saved data foran show karo, phir background mein naya lao
+    cacheGet().then(function (entry) {
+      if (entry && entry.data) {
+        cachedEtag = entry.etag || null;
+        applyData(entry.data, entry.savedAt);
+        setLive(!navigator.onLine);
+        if (navigator.onLine) $('live-text').textContent = 'Saved data — naya check ho raha hai… (aakhri data ' + fmtWhen(entry.savedAt) + ')';
+      } else {
+        $('live-text').textContent = 'Report load ho rahi hai…';
+      }
+      fetchFresh(t);
     });
   }
 
@@ -351,10 +512,23 @@
   });
   $('logout').addEventListener('click', function () {
     try { localStorage.removeItem('raraLiveToken'); } catch (e) {}
-    data = null; load();
+    cacheClear(); data = null; cachedAt = null; cachedEtag = null; load();
   });
   $('refresh').addEventListener('click', load);
-  $('date').addEventListener('change', render);
+  $('date-start').addEventListener('change', render);
+  $('date-end').addEventListener('change', render);
+  function setRange(a, b) { $('date-start').value = a; $('date-end').value = b; render(); }
+  $('q-today').addEventListener('click', function () { setRange(today(), today()); });
+  $('q-month').addEventListener('click', function () {
+    var d = new Date();
+    setRange(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01', today());
+  });
+  $('q-all').addEventListener('click', function () {
+    var allDates = data ? (data.reports || []).map(function (x) { return x.date; }).filter(Boolean).sort() : [];
+    setRange(allDates.length ? allDates[0] : today(), today());
+  });
+  window.addEventListener('offline', function () { if (data) { setLive(true); render(); } });
+  window.addEventListener('online', function () { load(); });
   $('branch').addEventListener('change', render);
   function drawer(open){ $('drawer').className=open?'open':''; $('shade').className=open?'open':''; }
   $('burger').addEventListener('click',function(){drawer(true);});
@@ -363,8 +537,12 @@
   Array.prototype.forEach.call(document.querySelectorAll('#drawer button[data-view]'),function(b){
     b.addEventListener('click',function(){ drawer(false); view=b.getAttribute('data-view'); render(); window.scrollTo(0,0); });
   });
+  if ('serviceWorker' in navigator) {
+    try { navigator.serviceWorker.register('sw.js'); } catch (e) {}
+  }
+  window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render };
   load();
-  setInterval(load, 15000);
+  setInterval(function () { if (!document.hidden) load(); }, 30000);
 })();
 </script>
 </body>
