@@ -8,6 +8,8 @@
 <meta name="apple-mobile-web-app-title" content="RARA POS">
 <title>RARA POS</title>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#171008">
 <link rel="icon" type="image/png" href="apple-touch-icon.png">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -72,10 +74,21 @@
   .quickrow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}
   .quickrow button{margin:0;padding:11px 4px;font-size:14px;background:#241708;color:#fff7ea;border:1px solid #6b4a22}
   .daterow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #bell{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;width:52px;height:52px;border-radius:16px;background:#f59e0b;color:#1d1207;font-size:24px;font-weight:900;z-index:60;margin:0;padding:0}
+  #bell-badge{position:absolute;top:-6px;right:-6px;background:#e63946;color:#fff;font-size:13px;font-weight:800;min-width:24px;height:24px;border-radius:12px;line-height:24px;padding:0 6px;display:none}
+  #toast{position:fixed;left:14px;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);max-width:532px;margin:0 auto;background:#3a2410;border:2px solid #f59e0b;color:#fff7ea;border-radius:16px;padding:14px 16px;font-size:16px;line-height:1.45;z-index:90;display:none;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  #toast.err{background:#5a1a1a;border-color:#ff7b7b}
+  .notif{padding:12px 0;border-bottom:1px solid #4a3319}
+  .notif:last-child{border-bottom:none}
+  .notif .nt{font-weight:700;font-size:16px}
+  .notif.unread .nt{color:#ffb84d}
+  .notif .nb{opacity:.85;font-size:14px;margin-top:2px}
 </style>
 </head>
 <body>
 <button id="burger" aria-label="Menu">☰</button>
+<button id="bell" aria-label="Notifications">🔔<span id="bell-badge"></span></button>
+<div id="toast"></div>
 <div id="shade"></div>
 <nav id="drawer">
 <h2>RARA</h2>
@@ -88,12 +101,13 @@
 <button data-view="products">Product-wise Sale</button>
 <button data-view="returns">Returns</button>
 <button data-view="expenses">Expenses</button>
+<button data-view="notifications">Notifications</button>
 <button id="drawer-close">Band Karein</button>
 </nav>
 <div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
 <h1>R A R A</h1>
 <div class="sub">Fragrance / Fashions</div>
-<div class="sub">RARA POS — v1.1.16 · LIVE REPORT — CEO</div>
+<div class="sub">RARA POS — v1.1.18 · LIVE REPORT — CEO</div>
 
 <div id="setup" class="card" style="display:none">
   <h2>Pehli dafa setup</h2>
@@ -369,6 +383,143 @@
     return '<div class="viewtitle">Bills</div><div class="card"><h2>Saare Bills (' + sales.length + ')</h2>' +
       sales.map(billButton).join('') + '</div>';
   }
+
+  // ---- Toast: galat click / masla par saaf notification (theme wala) ----
+  var toastTimer = null, lastToast = '';
+  function toast(msg, isErr) {
+    var el = $('toast'); if (!el) return;
+    el.textContent = msg;
+    el.className = isErr ? 'err' : '';
+    el.style.display = 'block';
+    lastToast = msg;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4500);
+  }
+
+  // ---- Notifications: sirf dekhne ke liye, click par kuch NAHI khulta ----
+  var LOW_STOCK_QTY = 5;
+  function seenNotifs() {
+    try { return JSON.parse(localStorage.getItem('raraNotifSeen') || '[]'); } catch (e) { return []; }
+  }
+  function markNotifsSeen(ids) {
+    try {
+      var cur = seenNotifs();
+      ids.forEach(function (id) { if (cur.indexOf(id) < 0) cur.push(id); });
+      localStorage.setItem('raraNotifSeen', JSON.stringify(cur.slice(-500)));
+    } catch (e) {}
+    updateBell();
+  }
+  function buildNotifications() {
+    var list = [];
+    if (!data || !Array.isArray(data.reports)) return list;
+    var latestDate = (data.reports.map(function (x) { return x.date; }).filter(Boolean).sort().pop()) || today();
+    var rep = data.reports.find(function (x) { return x.date === latestDate && String(x.branchId) === 'all'; });
+    if (rep) {
+      (rep.salesRows || []).slice().sort(function (a, b) {
+        return String(b.date || '').localeCompare(String(a.date || ''));
+      }).slice(0, 20).forEach(function (b) {
+        list.push({ id: 'bill:' + b.billNo + '|' + String(b.date || latestDate),
+          title: 'Naya bill ' + b.billNo,
+          body: money(b.total) + ' · ' + (b.paymentMethod || 'Cash') + ' · ' + latestDate });
+      });
+      (rep.returnRows || []).forEach(function (r, i) {
+        list.push({ id: 'return:' + latestDate + '|' + (r.billNo || '') + '|' + (r.name || '') + '|' + i,
+          title: 'Return hua',
+          body: (r.name || 'Product') + ' x' + (r.qty || 1) + ' · Refund ' + money(r.refund) + ' · ' + latestDate });
+      });
+      (rep.stockRows || []).filter(function (x) { return Number(x.remaining) <= LOW_STOCK_QTY; }).forEach(function (x) {
+        list.push({ id: 'lowstock:' + x.name + '|' + x.remaining,
+          title: Number(x.remaining) <= 0 ? 'Stock khatam' : 'Low stock',
+          body: x.name + ' — baqi sirf ' + x.remaining });
+      });
+      var disc = (rep.discountRows || []).reduce(function (a, x) { return a + num(x.amount); }, 0);
+      if (disc > 0) list.push({ id: 'discount:' + latestDate + '|' + disc, title: 'Discount diya gaya', body: latestDate + ' ko kul ' + money(disc) + ' discount' });
+      if (num(rep.deliveryCharges) > 0) list.push({ id: 'delivery:' + latestDate + '|' + rep.deliveryCharges, title: 'Delivery charges', body: latestDate + ' ko kul ' + money(rep.deliveryCharges) + ' delivery charges' });
+    }
+    var upd = data.updatedAt ? new Date(data.updatedAt) : null;
+    if (upd && Date.now() - upd.getTime() > 60 * 60 * 1000) {
+      list.unshift({ id: 'stale:' + data.updatedAt, title: 'Sync purana hai — masla',
+        body: 'Aakhri sync ' + fmtWhen(data.updatedAt) + ' — laptop POS khula aur internet on rakhein, Abhi Sync dabayein' });
+    }
+    return list;
+  }
+  function updateBell() {
+    var badge = $('bell-badge'); if (!badge) return;
+    var seen = seenNotifs();
+    var unread = buildNotifications().filter(function (n) { return seen.indexOf(n.id) < 0; }).length;
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    badge.style.display = unread > 0 ? 'block' : 'none';
+  }
+  function pushStatusText() {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      return 'Is browser mein screen notification nahi chalegi. iPhone par home screen wale RARA icon se kholein, phir yahan Allow karein.';
+    }
+    if (Notification.permission === 'granted') return 'Screen notification ON hai — app band ho tab bhi naya bill/return/low stock par notification aayegi.';
+    if (Notification.permission === 'denied') return 'Notification band hai. iPhone Settings → Notifications → RARA POS → Allow Notifications ON karein.';
+    return 'Neeche button dabayein, phir Allow dabayein — app band ho tab bhi naya bill/return/low stock par mobile screen par notification aayegi.';
+  }
+  function notificationsView() {
+    var list = buildNotifications();
+    var seen = seenNotifs();
+    var head = '<div class="viewtitle">Notifications</div>' +
+      '<div class="card"><h2>Mobile Screen Notification</h2><p class="muted">' + esc(pushStatusText()) + '</p>' +
+      '<button id="push-on">Notification On Karein (Allow)</button></div>';
+    if (!list.length) return head + '<div class="card">Abhi koi notification nahi hai.</div>';
+    return head + '<div class="card">' + list.map(function (n) {
+      var unread = seen.indexOf(n.id) < 0;
+      return '<div class="notif' + (unread ? ' unread' : '') + '"><div class="nt">' + esc(n.title) + (unread ? ' ●' : '') + '</div><div class="nb">' + esc(n.body) + '</div></div>';
+    }).join('') + '<button id="notif-read" class="ghost">Sab Parh Liya</button></div>';
+  }
+
+  // ---- Web Push subscription: private repo mein save, laptop POS bhejega ----
+  function urlB64ToUint8(s) {
+    var pad = '='.repeat((4 - s.length % 4) % 4);
+    var raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function saveSubscription(sub) {
+    var t = token(); if (!t) return Promise.reject(new Error('token nahi hai'));
+    var api = 'https://api.github.com/repos/' + REPO + '/contents/push-subscription.json';
+    var headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' };
+    return fetch(api, { headers: headers, cache: 'no-store' }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (cur) {
+      var body = { message: 'Push subscription', content: btoa(JSON.stringify(sub)) };
+      if (cur && cur.sha) body.sha = cur.sha;
+      return fetch(api, { method: 'PUT', headers: headers, body: JSON.stringify(body) });
+    }).then(function (res) {
+      if (!res.ok) throw new Error('subscription save nahi hui');
+    });
+  }
+  var pushEnsured = false;
+  function ensurePushSaved() {
+    if (pushEnsured || !data || !data.pushPublicKey) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    pushEnsured = true;
+    navigator.serviceWorker.ready.then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(data.pushPublicKey) });
+      });
+    }).then(function (sub) { return saveSubscription(sub.toJSON()); })
+      .catch(function () { pushEnsured = false; });
+  }
+  function enablePush() {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      toast('Screen notification ke liye home screen wale RARA icon se kholein', true); return;
+    }
+    if (!data || !data.pushPublicKey) {
+      toast('Pehle laptop POS v1.1.18 update karke Abhi Sync dabayein, phir yahan Allow karein', true); return;
+    }
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== 'granted') { toast('Notification Allow nahi hua — dobara button dabakar Allow karein', true); render(); return; }
+      pushEnsured = false; ensurePushSaved();
+      toast('Notification ON ho gayi — app band ho tab bhi bill/return/low stock par notification aayegi');
+      setTimeout(render, 600);
+    }).catch(function () { toast('Notification ON nahi ho saki — dobara koshish karein', true); });
+  }
   function render() {
     if (!data) return;
     var r = currentReport();
@@ -382,6 +533,8 @@
       var sales = salesOf(r) || [];
       var b = sales.find(function (x) { return String(x.billNo) === String(openBillNo); });
       html = b ? thermalBill(b) : noBillsMsg();
+    } else if (view === 'notifications') {
+      html = notificationsView();
     } else if (view === 'account') {
       html = accountView(r);
     } else if (view === 'bills') {
@@ -433,6 +586,14 @@
         window.scrollTo(0, 0);
       });
     });
+    var pushBtn = $('push-on');
+    if (pushBtn) pushBtn.addEventListener('click', enablePush);
+    var readBtn = $('notif-read');
+    if (readBtn) readBtn.addEventListener('click', function () {
+      markNotifsSeen(buildNotifications().map(function (n) { return n.id; }));
+      toast('Sab notifications parh li gayi'); render();
+    });
+    updateBell();
     var back = $('bill-back');
     if (back) back.addEventListener('click', function () { view = billReturnTo; render(); window.scrollTo(0, 0); });
   }
@@ -454,7 +615,7 @@
       data.fromDate = data.fromDate || allDates[0];
       data.toDate = data.toDate || allDates[allDates.length - 1];
     }
-    render();
+    render(); updateBell(); ensurePushSaved();
   }
   function fetchFresh(t) {
     if (fetching) return;
@@ -482,6 +643,7 @@
       if (data) {
         // Saved data maujood hai — offline wohi mukammal report dikhao
         setLive(true);
+        if (lastToast !== e.message) toast('Masla: ' + e.message + ' — saved data dikha raha hun', true);
         render();
       } else {
         $('dot').className = 'dot off';
@@ -511,7 +673,7 @@
 
   $('save-token').addEventListener('click', function () {
     var t = cleanToken($('token').value);
-    if (!t) { $('setup-err').textContent = 'Pehle token dalein'; return; }
+    if (!t) { $('setup-err').textContent = 'Pehle token dalein'; toast('Pehle token dalein, phir Save dabayein', true); return; }
     try { localStorage.setItem('raraLiveToken', t); } catch (e) {}
     $('token').value = ''; load();
   });
@@ -520,8 +682,12 @@
     cacheClear(); data = null; cachedAt = null; cachedEtag = null; load();
   });
   $('refresh').addEventListener('click', load);
-  $('date-start').addEventListener('change', render);
-  $('date-end').addEventListener('change', render);
+  function dateChanged() {
+    render();
+    if (data && !currentReport()) toast('Is tareekh ki report nahi hai — doosri tareekh select karein', true);
+  }
+  $('date-start').addEventListener('change', dateChanged);
+  $('date-end').addEventListener('change', dateChanged);
   function setRange(a, b) { $('date-start').value = a; $('date-end').value = b; render(); }
   $('q-today').addEventListener('click', function () { setRange(today(), today()); });
   $('q-month').addEventListener('click', function () {
@@ -532,11 +698,12 @@
     var allDates = data ? (data.reports || []).map(function (x) { return x.date; }).filter(Boolean).sort() : [];
     setRange(allDates.length ? allDates[0] : today(), today());
   });
-  window.addEventListener('offline', function () { if (data) { setLive(true); render(); } });
-  window.addEventListener('online', function () { load(); });
+  window.addEventListener('offline', function () { toast('Internet band hai — saved mukammal report dikha raha hun', true); if (data) { setLive(true); render(); } });
+  window.addEventListener('online', function () { toast('Internet aa gaya — naya data check ho raha hai'); load(); });
   $('branch').addEventListener('change', render);
   function drawer(open){ $('drawer').className=open?'open':''; $('shade').className=open?'open':''; }
   $('burger').addEventListener('click',function(){drawer(true);});
+  $('bell').addEventListener('click',function(){ view='notifications'; render(); window.scrollTo(0,0); });
   $('shade').addEventListener('click',function(){drawer(false);});
   $('drawer-close').addEventListener('click',function(){drawer(false);});
   Array.prototype.forEach.call(document.querySelectorAll('#drawer button[data-view]'),function(b){
@@ -545,7 +712,7 @@
   if ('serviceWorker' in navigator) {
     try { navigator.serviceWorker.register('sw.js'); } catch (e) {}
   }
-  window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render };
+  window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render, buildNotifications: buildNotifications, notificationsView: notificationsView, toast: toast, setView: function (v) { view = v; } };
   load();
   setInterval(function () { if (!document.hidden) load(); }, 30000);
 })();
