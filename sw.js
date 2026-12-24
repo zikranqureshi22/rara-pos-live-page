@@ -1,6 +1,6 @@
 // RARA POS Live — offline app shell
 // Page khud offline khule; data IndexedDB cache se aata hai (index.html).
-var CACHE = 'rara-pos-shell-v2';
+var CACHE = 'rara-pos-shell-v3';
 var SHELL = ['./', './index.html', './manifest.json', './apple-touch-icon.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
@@ -55,28 +55,37 @@ self.addEventListener('fetch', function (e) {
   );
 });
 
-// Band app notification (laptop POS se Web Push): sirf dikhao.
-// CEO ki hidayat: notification click par bill/section NA khule —
-// tap par sirf app khule, bas.
+// Band app notification (laptop POS se Web Push).
+// CEO ki correction: screen notification par CLICK karne se app mein
+// wohi bill khule (return par wohi bill, low stock par Stock section).
 self.addEventListener('push', function (e) {
   var data = { title: 'RARA POS', body: 'Nayi khabar hai' };
   try { if (e.data) data = Object.assign(data, e.data.json()); }
   catch (err) { try { data.body = e.data.text(); } catch (e2) {} }
+  var target = { view: data.view || 'dashboard', billNo: data.billNo || '', date: data.date || '' };
+  var url = data.url || ('./?view=' + target.view + (target.billNo ? '&bill=' + encodeURIComponent(target.billNo) : '') + (target.date ? '&date=' + target.date : ''));
   e.waitUntil(self.registration.showNotification(data.title || 'RARA POS', {
     body: data.body || '',
     icon: 'icon-512.png',
     badge: 'apple-touch-icon.png',
-    tag: data.tag || 'rara-pos'
+    tag: data.tag || 'rara-pos',
+    data: { target: target, url: url }
   }));
 });
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
+  var d = e.notification.data || {};
+  var target = d.target || { view: 'dashboard', billNo: '', date: '' };
+  var url = d.url || './';
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
       for (var i = 0; i < list.length; i++) {
-        if ('focus' in list[i]) return list[i].focus();
+        if ('focus' in list[i]) {
+          list[i].postMessage({ type: 'rara-open', target: target });
+          return list[i].focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./');
+      if (self.clients.openWindow) return self.clients.openWindow(url);
     })
   );
 });

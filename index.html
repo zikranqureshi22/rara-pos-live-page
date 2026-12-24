@@ -76,7 +76,7 @@
   .daterow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   #bell{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;width:52px;height:52px;border-radius:16px;background:#f59e0b;color:#1d1207;font-size:24px;font-weight:900;z-index:60;margin:0;padding:0}
   #bell-badge{position:absolute;top:-6px;right:-6px;background:#e63946;color:#fff;font-size:13px;font-weight:800;min-width:24px;height:24px;border-radius:12px;line-height:24px;padding:0 6px;display:none}
-  #toast{position:fixed;left:14px;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);max-width:532px;margin:0 auto;background:#3a2410;border:2px solid #f59e0b;color:#fff7ea;border-radius:16px;padding:14px 16px;font-size:16px;line-height:1.45;z-index:90;display:none;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  #toast{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top,0px) + 76px);max-width:532px;margin:0 auto;background:#3a2410;border:2px solid #f59e0b;color:#fff7ea;border-radius:16px;padding:14px 16px;font-size:16px;line-height:1.45;z-index:90;display:none;box-shadow:0 8px 30px rgba(0,0,0,.6)}
   #toast.err{background:#5a1a1a;border-color:#ff7b7b}
   .notif{padding:12px 0;border-bottom:1px solid #4a3319}
   .notif:last-child{border-bottom:none}
@@ -107,7 +107,7 @@
 <div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
 <h1>R A R A</h1>
 <div class="sub">Fragrance / Fashions</div>
-<div class="sub">RARA POS — v1.1.18 · LIVE REPORT — CEO</div>
+<div class="sub">RARA POS — v1.1.19 · LIVE REPORT — CEO</div>
 
 <div id="setup" class="card" style="display:none">
   <h2>Pehli dafa setup</h2>
@@ -511,7 +511,7 @@
       toast('Screen notification ke liye home screen wale RARA icon se kholein', true); return;
     }
     if (!data || !data.pushPublicKey) {
-      toast('Pehle laptop POS v1.1.18 update karke Abhi Sync dabayein, phir yahan Allow karein', true); return;
+      toast('Pehle laptop POS v1.1.19 update karke Abhi Sync dabayein, phir yahan Allow karein', true); return;
     }
     Notification.requestPermission().then(function (perm) {
       if (perm !== 'granted') { toast('Notification Allow nahi hua — dobara button dabakar Allow karein', true); render(); return; }
@@ -598,6 +598,36 @@
     if (back) back.addEventListener('click', function () { view = billReturnTo; render(); window.scrollTo(0, 0); });
   }
 
+  // Screen notification click: wohi bill/section khule
+  var pendingOpen = null;
+  try {
+    var qp = new URLSearchParams(location.search);
+    if (qp.get('view') || qp.get('bill')) pendingOpen = { view: qp.get('view') || 'bill', billNo: qp.get('bill') || '', date: qp.get('date') || '' };
+  } catch (e) {}
+  function openTarget(t) {
+    if (!t) return;
+    if (!data) { pendingOpen = t; return; }
+    pendingOpen = null;
+    var targetView = t.view || 'dashboard';
+    if (t.billNo) {
+      var found = null;
+      (data.reports || []).forEach(function (rep) {
+        (rep.salesRows || []).forEach(function (b) { if (String(b.billNo) === String(t.billNo)) found = b; });
+      });
+      if (found) {
+        var d = String(found.date || t.date || '').slice(0, 10);
+        if (d) { $('date-start').value = d; $('date-end').value = d; }
+        var br = $('branch'); if (br) br.value = 'all';
+        billReturnTo = 'bills'; openBillNo = String(found.billNo); view = 'bill';
+        render(); window.scrollTo(0, 0); return;
+      }
+      targetView = 'bills';
+      toast('Bill ' + t.billNo + ' abhi data mein nahi mila — Bills section khol diya hai', true);
+    }
+    if (['bills','stock','returns','dashboard','account','notifications'].indexOf(targetView) < 0) targetView = 'dashboard';
+    if (t.date) { $('date-start').value = t.date; $('date-end').value = t.date; }
+    view = targetView; render(); window.scrollTo(0, 0);
+  }
   function applyData(json, savedAt) {
     data = json; cachedAt = savedAt || Date.now();
     var sel = $('branch'), cur = sel.value;
@@ -616,6 +646,7 @@
       data.toDate = data.toDate || allDates[allDates.length - 1];
     }
     render(); updateBell(); ensurePushSaved();
+    if (pendingOpen) openTarget(pendingOpen);
   }
   function fetchFresh(t) {
     if (fetching) return;
@@ -711,8 +742,11 @@
   });
   if ('serviceWorker' in navigator) {
     try { navigator.serviceWorker.register('sw.js'); } catch (e) {}
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'rara-open') openTarget(e.data.target);
+    });
   }
-  window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render, buildNotifications: buildNotifications, notificationsView: notificationsView, toast: toast, setView: function (v) { view = v; } };
+  window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render, buildNotifications: buildNotifications, notificationsView: notificationsView, toast: toast, openTarget: openTarget, getView: function () { return view; }, getOpenBillNo: function () { return openBillNo; }, setView: function (v) { view = v; } };
   load();
   setInterval(function () { if (!document.hidden) load(); }, 30000);
 })();
