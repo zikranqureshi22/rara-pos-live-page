@@ -46,6 +46,8 @@
   .row .r { font-weight: 700; white-space: nowrap; }
   .muted { opacity: .75; font-size: 13px; }
   .err { color: #ffb3b3; font-size: 15px; overflow-wrap: anywhere; }
+  .stale { display: none; background: #5a1a1a; border: 2px solid #ff7b7b; color: #fff; border-radius: 16px; padding: 14px; margin: 12px 0 4px; font-size: 16px; line-height: 1.5; }
+  .stale b { color: #ffd7d7; }
   @media (max-width: 360px) { .grid { grid-template-columns: 1fr; } .stat .v { font-size: 26px; } }
 
   #burger{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:12px;width:52px;height:52px;border-radius:16px;background:#f59e0b;color:#1d1207;font-size:26px;font-weight:900;z-index:60;margin:0;padding:0}
@@ -105,6 +107,7 @@
 <div id="app" style="display:none">
   <div class="card">
     <div class="live"><span id="dot" class="dot off"></span><span id="live-text">Report load ho rahi hai…</span></div>
+    <div id="stale-warn" class="stale"></div>
     <div class="daterow">
       <div><label>Start Tareekh</label><input id="date-start" type="date"></div>
       <div><label>End Tareekh</label><input id="date-end" type="date"></div>
@@ -176,6 +179,18 @@
     var upd = data && data.updatedAt ? new Date(data.updatedAt) : null;
     var fresh = !offline && upd && (Date.now() - upd.getTime() < 5 * 60 * 1000);
     $('dot').className = 'dot' + (fresh ? '' : ' off');
+    var warn = $('stale-warn');
+    if (warn) {
+      var ageMs = upd ? Date.now() - upd.getTime() : 0;
+      if (upd && ageMs > 60 * 60 * 1000) {
+        var hrs = Math.floor(ageMs / 3600000), mins = Math.floor((ageMs % 3600000) / 60000);
+        warn.innerHTML = '<b>Data purana hai — aakhri sync ' + esc(fmtWhen(data.updatedAt)) + '</b> (' + hrs + ' ghante ' + mins + ' minute pehle).<br>Is ke baad ki sale yahan nahi dikhegi. Laptop par POS khula aur internet on rakhein, phir POS mein <b>Settings → Live Report → Abhi Sync</b> dabayein.';
+        warn.style.display = 'block';
+      } else {
+        warn.style.display = 'none';
+        warn.innerHTML = '';
+      }
+    }
     if (offline) {
       $('live-text').textContent = 'Offline — aakhri data ' + fmtWhen(cachedAt || (data && data.updatedAt));
     } else if (upd) {
