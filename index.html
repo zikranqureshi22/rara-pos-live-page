@@ -778,8 +778,20 @@
     });
   }
   window.__raraTest = { aggregate: aggregate, applyData: applyData, setRange: function (a, b) { $('date-start').value = a; $('date-end').value = b; }, render: render, buildNotifications: buildNotifications, notificationsView: notificationsView, toast: toast, openTarget: openTarget, getView: function () { return view; }, getOpenBillNo: function () { return openBillNo; }, setView: function (v) { view = v; } };
-  load();
-  setInterval(function () { if (!document.hidden) load(); }, 30000);
+  // Self-healing: app khulte hi force fresh fetch (CEO ko kuch dabana na pade).
+  // Data 30 minute se purana ho to har 1 minute khud force retry, jab tak naya na aaye.
+  function dataAgeMs() {
+    var upd = data && data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
+    return upd ? (Date.now() - upd) : Infinity;
+  }
+  load(true);
+  setInterval(function () {
+    if (document.hidden) return;
+    if (dataAgeMs() > 30 * 60 * 1000) load(true); else load();
+  }, 60000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && dataAgeMs() > 5 * 60 * 1000) load(true);
+  });
 })();
 </script>
 </body>
