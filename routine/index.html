@@ -113,9 +113,37 @@
     $('code-box').style.display = 'block';
     $('show-code').style.display = 'none';
   }
-  function getOrSubscribe() {
-    return navigator.serviceWorker.ready.then(function (reg) {
-      return reg.pushManager.getSubscription().then(function (sub) {
+  var regPromise = null;
+  function withTimeout(promise, ms, msg) {
+    return Promise.race([promise, new Promise(function (_, rej) {
+      setTimeout(function () { rej(new Error(msg)); }, ms);
+    })]);
+  }
+  function ensureRegistration() {
+    if (!regPromise) {
+      regPromise = withTimeout(navigator.serviceWorker.register('sw.js'), 15000,
+        'Notification wala hissa load nahi hua (15 second). Internet check karke dobara try karein.')
+        .then(function (reg) {
+          if (reg.update) reg.update().catch(function () {});
+          if (reg.active) return reg;
+          var worker = reg.installing || reg.waiting;
+          if (!worker) return reg;
+          return withTimeout(new Promise(function (res) {
+            worker.addEventListener('statechange', function () {
+              if (worker.state === 'activated' || reg.active) res(reg);
+            });
+            if (reg.active) res(reg);
+          }), 15000, 'Notification wala hissa tayyar nahi hua (15 second). App band karke dobara kholein, phir try karein.');
+        })
+        .catch(function (e) { regPromise = null; throw e; });
+    }
+    return regPromise;
+  }
+  function getOrSubscribe(reg) {
+    setStatus('Allow ho gaya ✓ Code ban raha hai, thodi der rukain…');
+    return withTimeout(reg.pushManager.getSubscription(), 15000,
+      'Purana code check nahi hua (15 second). Dobara try karein.')
+      .then(function (sub) {
         if (sub) {
           var k = sub.options && sub.options.applicationServerKey;
           var cur = k ? btoa(String.fromCharCode.apply(null, new Uint8Array(k))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'') : '';
@@ -123,9 +151,18 @@
         }
         return sub;
       }).then(function (sub) {
-        return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(VAPID_PUBLIC) });
+        if (sub) return sub;
+        setStatus('Code ban raha hai — mobile se rabta ho raha hai…');
+        return withTimeout(
+          reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(VAPID_PUBLIC) }),
+          20000, 'Code 20 second mein nahi bana. Internet check karke Dobara Try Karein dabayein.');
       });
-    });
+  }
+  function showError(e) {
+    $('push-on').disabled = false;
+    $('push-on').textContent = 'Dobara Try Karein';
+    var wajah = (e && e.message) ? e.message : 'Wajah samajh nahi aayi.';
+    setStatus('Masla aa gaya: ' + wajah + ' Neeche wala button dobara dabayein. Phir bhi na ho to is screen ki photo Kuchu Puchu ko bhej dein.', 'err');
   }
   function refreshHelp() {
     if (!supported()) {
@@ -133,41 +170,53 @@
       $('push-on').disabled = true;
       return;
     }
+    if (Notification.permission === 'denied') {
+      setStatus('Notification band hai. iPhone Settings → Notifications → CEO Routine → Allow Notifications ON karein, phir yahan wapas aayein.', 'err');
+      return;
+    }
     if (Notification.permission === 'granted') {
-      navigator.serviceWorker.ready.then(function (reg) {
-        return reg.pushManager.getSubscription();
+      ensureRegistration().then(function (reg) {
+        return withTimeout(reg.pushManager.getSubscription(), 10000, 'timeout');
       }).then(function (sub) {
         if (sub) {
           $('push-on').textContent = 'Notification ON Hai ✓';
-          setStatus('Notification ON hai. Agar code abhi tak Kuchu Puchu ko nahi bheja, to neeche se code dikha kar copy karke chat mein bhej dein.', 'ok');
-          $('show-code').style.display = 'block';
-          $('show-code').onclick = function () { showCode(sub); };
+          setStatus('Notification ON hai ✓ Neeche wala code copy karke Kuchu Puchu ko chat mein bhej dein, bas ek dafa.', 'ok');
+          showCode(sub);
+        } else {
+          $('push-on').textContent = 'Code Banayein';
+          setStatus('Allow pehle se ho chuka hai ✓ Ab button dabayein, code ban jayega.');
         }
-      }).catch(function () {});
-    } else if (Notification.permission === 'denied') {
-      setStatus('Notification band hai. iPhone Settings → Notifications → CEO Routine → Allow Notifications ON karein, phir yahan wapas aayein.', 'err');
+      }).catch(function () {
+        $('push-on').textContent = 'Code Banayein';
+        setStatus('Allow pehle se ho chuka hai ✓ Button dabayein, code ban jayega.');
+      });
     }
   }
   function enablePush() {
     if (!supported()) { refreshHelp(); return; }
     $('push-on').disabled = true;
-    setStatus('Allow wala box aayega — Allow dabayein…');
-    Notification.requestPermission().then(function (perm) {
+    var permPromise;
+    if (Notification.permission === 'granted') {
+      permPromise = Promise.resolve('granted');
+    } else {
+      setStatus('Allow wala box aayega — Allow dabayein…');
+      permPromise = Notification.requestPermission();
+    }
+    permPromise.then(function (perm) {
       if (perm !== 'granted') {
         $('push-on').disabled = false;
-        setStatus('Allow nahi hua — dobara button dabakar Allow karein.', 'err');
-        refreshHelp(); return;
+        $('push-on').textContent = 'Dobara Try Karein';
+        setStatus('Allow nahi hua. iPhone Settings → Notifications → CEO Routine → Allow Notifications ON karein, phir dobara try karein.', 'err');
+        return null;
       }
-      return getOrSubscribe().then(function (sub) {
+      setStatus('Allow ho gaya ✓ Code ban raha hai, thodi der rukain…');
+      return ensureRegistration().then(getOrSubscribe).then(function (sub) {
         $('push-on').disabled = false;
         $('push-on').textContent = 'Notification ON Hai ✓';
         setStatus('Ho gaya CEO ✓ Ab neeche wala code copy karke Kuchu Puchu ko chat mein bhej dein, bas ek dafa.', 'ok');
         showCode(sub);
       });
-    }).catch(function () {
-      $('push-on').disabled = false;
-      setStatus('Kuch masla aa gaya — internet check karke dobara button dabayein.', 'err');
-    });
+    }).catch(showError);
   }
   $('push-on').addEventListener('click', enablePush);
   $('copy-code').addEventListener('click', function () {
@@ -185,9 +234,7 @@
       document.body.removeChild(ta);
     }
   });
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').then(refreshHelp).catch(refreshHelp);
-  } else refreshHelp();
+  refreshHelp();
 })();
 </script>
 </body>

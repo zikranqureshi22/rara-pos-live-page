@@ -1,11 +1,18 @@
 // CEO Routine — offline app shell + band app notification (Web Push).
-var CACHE = 'ceo-routine-shell-v1';
-var SHELL = ['./', './index.html', './manifest.json', './apple-touch-icon.png', './icon-512.png'];
+var CACHE = 'ceo-routine-shell-v2';
+// Sirf wahi files jo is folder mein pakki mojood hain. Icon files live site par
+// upar wale folder mein hain — pehle wo yahan cache karne ki koshish hoti thi,
+// ek 404 par poora install fail ho jata tha aur notification atak jati thi.
+var SHELL = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
-    caches.open(CACHE).then(function (c) { return c.addAll(SHELL); })
-      .then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then(function (c) {
+      // Har file alag cache karo — ek fail ho to baqi/install na ruke.
+      return Promise.all(SHELL.map(function (u) {
+        return c.add(u).catch(function () {});
+      }));
+    }).then(function () { return self.skipWaiting(); })
   );
 });
 
@@ -55,10 +62,11 @@ self.addEventListener('push', function (e) {
   var data = { title: 'CEO Routine', body: 'Utho CEO!' };
   try { if (e.data) data = Object.assign(data, e.data.json()); }
   catch (err) { try { data.body = e.data.text(); } catch (e2) {} }
+  var base = /\/routine\/$/.test(self.registration.scope) ? '../' : './';
   e.waitUntil(self.registration.showNotification(data.title || 'CEO Routine', {
     body: data.body || '',
-    icon: 'icon-512.png',
-    badge: 'apple-touch-icon.png',
+    icon: base + 'icon-512.png',
+    badge: base + 'apple-touch-icon.png',
     tag: data.tag || 'ceo-routine',
     renotify: true,
     data: { url: data.url || './' }
