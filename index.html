@@ -122,6 +122,7 @@
   <div class="card">
     <div class="live"><span id="dot" class="dot off"></span><span id="live-text">Report load ho rahi hai…</span></div>
     <div id="stale-warn" class="stale"></div>
+    <div id="fetch-err" class="err" style="display:none;margin-top:8px"></div>
     <div class="daterow">
       <div><label>Start Tareekh</label><input id="date-start" type="date"></div>
       <div><label>End Tareekh</label><input id="date-end" type="date"></div>
@@ -151,7 +152,7 @@
   function cleanToken(t){ t=String(t||'').replace(/[\s\u200b\u200c\u200d\ufeff'"]/g,''); var m=t.match(/(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)/); return m?m[1]:t; }
   function token() { try { return cleanToken(localStorage.getItem('raraLiveToken') || ''); } catch (e) { return ''; } }
   function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-  var cachedAt = null, cachedEtag = null, fetching = false;
+  var cachedAt = null, cachedEtag = null, fetching = false, fetchAbort = null, fetchSeq = 0, lastFetchErr = '';
   function idb(mode, fn) {
     return new Promise(function (resolve) {
       try {
@@ -648,46 +649,76 @@
     render(); updateBell(); ensurePushSaved();
     if (pendingOpen) openTarget(pendingOpen);
   }
-  function fetchFresh(t) {
-    if (fetching) return;
+  function showFetchErr(msg) {
+    lastFetchErr = msg || '';
+    var el = $('fetch-err');
+    if (!el) return;
+    if (msg) { el.textContent = msg; el.style.display = 'block'; }
+    else { el.textContent = ''; el.style.display = 'none'; }
+  }
+  function fetchErrText(e) {
+    var m = String((e && e.message) || e || '');
+    var when = new Date().toLocaleTimeString('en-GB');
+    if (/token/i.test(m)) return 'Naya data nahi aaya (' + when + '): token masla hai — token dobara dalein. Saved data dikha raha hun.';
+    if (/report abhi nahi/i.test(m)) return 'Naya data nahi aaya (' + when + '): ' + m + '. Saved data dikha raha hun.';
+    if (/abort|timeout|waqt/i.test(m)) return 'Naya data nahi aaya (' + when + '): GitHub jawab nahi de raha / internet slow hai. Abhi Refresh Karein dabayein. Saved data dikha raha hun.';
+    if (!navigator.onLine) return 'Naya data nahi aaya (' + when + '): internet nahi hai. Saved data dikha raha hun.';
+    return 'Naya data nahi aaya (' + when + '): internet / GitHub masla hai — Abhi Refresh Karein dabayein. Saved data dikha raha hun.';
+  }
+  function fetchFresh(t, force) {
+    if (fetching && !force) return;
+    if (fetching && force && fetchAbort) { try { fetchAbort.abort(); } catch (e) {} }
     fetching = true;
+    var seq = ++fetchSeq;
     var headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github.raw+json' };
-    if (cachedEtag) headers['If-None-Match'] = cachedEtag;
-    fetch('https://api.github.com/repos/' + REPO + '/contents/' + FILE, {
-      headers: headers, cache: 'no-store'
+    if (cachedEtag && !force) headers['If-None-Match'] = cachedEtag;
+    var url = 'https://api.github.com/repos/' + REPO + '/contents/' + FILE + (force ? ('?cb=' + Date.now()) : '');
+    var ctrl = null, timer = null;
+    try { ctrl = new AbortController(); fetchAbort = ctrl; } catch (e) {}
+    if (ctrl) timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 15000);
+    function done() { if (timer) clearTimeout(timer); if (seq === fetchSeq) { fetching = false; fetchAbort = null; } }
+    fetch(url, {
+      headers: headers, cache: 'no-store', signal: ctrl ? ctrl.signal : undefined
     }).then(function (res) {
-      if (res.status === 304) { setLive(false); return null; }
+      if (seq !== fetchSeq) return null;
+      if (res.status === 304) { done(); showFetchErr(''); setLive(false); return null; }
       if (res.status === 401 || res.status === 403) throw new Error('Token ghalat hai — dobara dalein');
       if (res.status === 404) throw new Error('Report abhi nahi aayi — POS mein token daal kar Sync karein');
-      if (!res.ok) throw new Error('Report load nahi hui — internet check karein');
+      if (!res.ok) throw new Error('GitHub jawab nahi de raha (HTTP ' + res.status + ')');
       cachedEtag = res.headers.get('ETag') || cachedEtag;
       return res.json();
     }).then(function (json) {
-      fetching = false;
+      if (seq !== fetchSeq) return;
+      done();
       if (!json) return;
+      showFetchErr('');
       var now = Date.now();
       cacheSet({ data: json, savedAt: now, etag: cachedEtag });
       applyData(json, now);
       setLive(false);
     }).catch(function (e) {
-      fetching = false;
+      if (seq !== fetchSeq) return;
+      done();
+      var msg = fetchErrText(e);
       if (data) {
-        // Saved data maujood hai — offline wohi mukammal report dikhao
-        setLive(true);
-        if (lastToast !== e.message) toast('Masla: ' + e.message + ' — saved data dikha raha hun', true);
+        showFetchErr(msg);
+        setLive(!navigator.onLine);
+        // setLive live-text badal deta hai; error note alag div mein rehta hai
+        if (lastToast !== msg) toast(msg, true);
         render();
       } else {
+        showFetchErr(msg);
         $('dot').className = 'dot off';
-        $('live-text').textContent = e.message;
-        $('setup').style.display = 'block'; $('setup-err').textContent = e.message;
+        $('live-text').textContent = msg;
+        $('setup').style.display = 'block'; $('setup-err').textContent = msg;
       }
     });
   }
-  function load() {
+  function load(force) {
     var t = token();
     if (!t) { $('setup').style.display = 'block'; $('app').style.display = 'none'; return; }
     $('setup').style.display = 'none'; $('app').style.display = 'block';
-    if (data) { fetchFresh(t); return; }
+    if (data) { fetchFresh(t, force); return; }
     // Pehle saved data foran show karo, phir background mein naya lao
     cacheGet().then(function (entry) {
       if (entry && entry.data) {
@@ -698,7 +729,7 @@
       } else {
         $('live-text').textContent = 'Report load ho rahi hai…';
       }
-      fetchFresh(t);
+      fetchFresh(t, force);
     });
   }
 
@@ -710,9 +741,9 @@
   });
   $('logout').addEventListener('click', function () {
     try { localStorage.removeItem('raraLiveToken'); } catch (e) {}
-    cacheClear(); data = null; cachedAt = null; cachedEtag = null; load();
+    cacheClear(); data = null; cachedAt = null; cachedEtag = null; showFetchErr(''); load(true);
   });
-  $('refresh').addEventListener('click', load);
+  $('refresh').addEventListener('click', function () { $('live-text').textContent = 'Naya data check ho raha hai…'; load(true); });
   function dateChanged() {
     render();
     if (data && !currentReport()) toast('Is tareekh ki report nahi hai — doosri tareekh select karein', true);

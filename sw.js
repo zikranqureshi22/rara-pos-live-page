@@ -1,6 +1,6 @@
 // RARA POS Live — offline app shell
 // Page khud offline khule; data IndexedDB cache se aata hai (index.html).
-var CACHE = 'rara-pos-shell-v3';
+var CACHE = 'rara-pos-shell-v4';
 var SHELL = ['./', './index.html', './manifest.json', './apple-touch-icon.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
