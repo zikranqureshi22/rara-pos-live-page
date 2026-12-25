@@ -462,9 +462,12 @@
   function notificationsView() {
     var list = buildNotifications();
     var seen = seenNotifs();
-    var head = '<div class="viewtitle">Notifications</div>' +
-      '<div class="card"><h2>Mobile Screen Notification</h2><p class="muted">' + esc(pushStatusText()) + '</p>' +
-      '<button id="push-on">Notification On Karein (Allow)</button></div>';
+    var pushCard = pushOn
+      ? '<div class="card"><p class="muted">🔔 Notification ON hai — app band ho tab bhi naya bill/return/low stock par screen notification aayegi.</p></div>'
+      : '<div class="card"><h2>Mobile Screen Notification</h2><p class="muted">' + esc(pushStatusText()) + '</p>' +
+        (pushSaveErr ? '<p class="err">' + esc(pushSaveErr) + '</p>' : '') +
+        '<button id="push-on">Notification On Karein (Allow)</button></div>';
+    var head = '<div class="viewtitle">Notifications</div>' + pushCard;
     if (!list.length) return head + '<div class="card">Abhi koi notification nahi hai.</div>';
     return head + '<div class="card">' + list.map(function (n) {
       var unread = seen.indexOf(n.id) < 0;
@@ -491,34 +494,83 @@
       if (cur && cur.sha) body.sha = cur.sha;
       return fetch(api, { method: 'PUT', headers: headers, body: JSON.stringify(body) });
     }).then(function (res) {
-      if (!res.ok) throw new Error('subscription save nahi hui');
+      if (!res.ok) throw new Error(res.status===401||res.status===403 ? 'token masla hai' : 'GitHub par save nahi hua (HTTP '+res.status+')');
     });
   }
-  var pushEnsured = false;
-  function ensurePushSaved() {
-    if (pushEnsured || !data || !data.pushPublicKey) return;
+  var pushEnsured = false, pushOn = false, pushSaveErr = '', pushChecked = false;
+  function swReg() {
+    return navigator.serviceWorker.register('sw.js').then(function (reg) {
+      if (reg.active) return reg;
+      return new Promise(function (resolve, reject) {
+        var sw = reg.installing || reg.waiting;
+        var timer = setTimeout(function () { reject(new Error('service worker waqt par tayyar nahi hua')); }, 15000);
+        if (!sw) { clearTimeout(timer); resolve(reg); return; }
+        sw.addEventListener('statechange', function () {
+          if (sw.state === 'activated') { clearTimeout(timer); resolve(reg); }
+        });
+      });
+    });
+  }
+  function markPushOn(sub) {
+    pushOn = true; pushSaveErr = '';
+    try { localStorage.setItem('raraPushSaved', sub && sub.endpoint ? sub.endpoint : '1'); } catch (e) {}
+    if (view === 'notifications') render();
+  }
+  function checkPushState() {
+    if (pushChecked) return; pushChecked = true;
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
     if (Notification.permission !== 'granted') return;
+    swReg().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      if (!sub) return;
+      var saved = '';
+      try { saved = localStorage.getItem('raraPushSaved') || ''; } catch (e) {}
+      if (saved === sub.endpoint) { pushOn = true; if (view === 'notifications') render(); }
+      else ensurePushSaved();
+    }).catch(function () {});
+  }
+  function ensurePushSaved() {
+    if (pushOn) return Promise.resolve(true);
+    if (pushEnsured || !data || !data.pushPublicKey) return Promise.resolve(false);
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return Promise.resolve(false);
+    if (Notification.permission !== 'granted') return Promise.resolve(false);
     pushEnsured = true;
-    navigator.serviceWorker.ready.then(function (reg) {
+    return swReg().then(function (reg) {
       return reg.pushManager.getSubscription().then(function (sub) {
         return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(data.pushPublicKey) });
       });
-    }).then(function (sub) { return saveSubscription(sub.toJSON()); })
-      .catch(function () { pushEnsured = false; });
+    }).then(function (sub) {
+      return saveSubscription(sub.toJSON()).then(function () { markPushOn(sub); return true; });
+    }).catch(function (e) {
+      pushEnsured = false;
+      pushSaveErr = 'Notification save nahi hui: ' + String((e && e.message) || e) + ' — dobara Notification On Karein dabayein.';
+      showFetchErr(pushSaveErr);
+      toast(pushSaveErr, true);
+      if (view === 'notifications') render();
+      return false;
+    });
   }
   function enablePush() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       toast('Screen notification ke liye home screen wale RARA icon se kholein', true); return;
     }
-    if (!data || !data.pushPublicKey) {
-      toast('Pehle laptop POS v1.1.19 update karke Abhi Sync dabayein, phir yahan Allow karein', true); return;
-    }
     Notification.requestPermission().then(function (perm) {
       if (perm !== 'granted') { toast('Notification Allow nahi hua — dobara button dabakar Allow karein', true); render(); return; }
-      pushEnsured = false; ensurePushSaved();
-      toast('Notification ON ho gayi — app band ho tab bhi bill/return/low stock par notification aayegi');
-      setTimeout(render, 600);
+      function trySave(tries) {
+        if (data && data.pushPublicKey) {
+          pushEnsured = false;
+          ensurePushSaved().then(function (ok) {
+            if (ok) toast('Notification ON ho gayi — app band ho tab bhi bill/return/low stock par notification aayegi');
+          });
+          return;
+        }
+        if (tries <= 0) {
+          pushSaveErr = 'Naya data abhi nahi aaya, is liye notification ON nahi ho saki. Thodi der baad dobara dabayein — outlet jane ki zaroorat nahi.';
+          toast(pushSaveErr, true); render(); return;
+        }
+        if (tries === 20) { toast('Naya data check ho raha hai…'); load(true); }
+        setTimeout(function () { trySave(tries - 1); }, 1000);
+      }
+      trySave(20);
     }).catch(function () { toast('Notification ON nahi ho saki — dobara koshish karein', true); });
   }
   function render() {
@@ -646,7 +698,7 @@
       data.fromDate = data.fromDate || allDates[0];
       data.toDate = data.toDate || allDates[allDates.length - 1];
     }
-    render(); updateBell(); ensurePushSaved();
+    render(); updateBell(); checkPushState(); ensurePushSaved();
     if (pendingOpen) openTarget(pendingOpen);
   }
   function showFetchErr(msg) {
