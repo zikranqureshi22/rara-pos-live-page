@@ -1,5 +1,5 @@
 // CEO Routine — offline app shell + band app notification (Web Push).
-var CACHE = 'ceo-routine-shell-v2';
+var CACHE = 'ceo-routine-shell-v3';
 // Sirf wahi files jo is folder mein pakki mojood hain. Icon files live site par
 // upar wale folder mein hain — pehle wo yahan cache karne ki koshish hoti thi,
 // ek 404 par poora install fail ho jata tha aur notification atak jati thi.
