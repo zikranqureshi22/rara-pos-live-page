@@ -40,12 +40,20 @@
     border-bottom: 1px solid #4a3319; font-size: 16px; }
   .row:last-child { border-bottom: none; }
   .row .t { font-weight: 800; white-space: nowrap; color: #ffb84d; }
-  label { display: block; font-size: 14px; margin: 10px 0 6px; opacity: .9; }
-  input { width: 100%; font-size: 17px; padding: 14px; border-radius: 16px;
-    border: 1px solid #6b4a22; background: #1d1207; color: #fff; }
   .ghost { width: 100%; font-size: 16px; padding: 14px; border-radius: 16px; margin-top: 12px;
     background: transparent; border: 1px solid #6b4a22; color: #fff7ea; cursor: pointer; }
-  #token-box { display: none; }
+  #code-box { display: none; margin-top: 14px; }
+  #code-box p { font-size: 16px; line-height: 1.55; margin: 0 0 10px; }
+  #code {
+    width: 100%; font-size: 12px; line-height: 1.45; padding: 12px; border-radius: 14px;
+    border: 1px solid #6b4a22; background: #1d1207; color: #ffd9a0;
+    word-break: break-all; white-space: pre-wrap; max-height: 130px; overflow: auto;
+    -webkit-user-select: all; user-select: all;
+  }
+  #copy-code {
+    width: 100%; font-size: 19px; font-weight: 800; padding: 16px 14px; border-radius: 16px;
+    border: none; background: #22c55e; color: #06230f; margin-top: 12px; cursor: pointer;
+  }
 </style>
 </head>
 <body>
@@ -55,14 +63,15 @@
 
 <div class="card">
   <h2>🔔 Screen Notification</h2>
-  <p class="muted" id="push-help">Neeche bara button dabayein, phir <b>Allow</b> dabayein. Bas ek dafa. Us ke baad Fajr par utho utho, har namaz, aur sonay ki notification khud aayegi.</p>
+  <p class="muted" id="push-help">Neeche bara button dabayein, phir <b>Allow</b> dabayein. Phir ek code aayega — wo copy karke Kuchu Puchu ko chat mein bhej dein. Bas ek dafa — aur kuch nahi chahiye.</p>
   <button id="push-on">Notification On Karein</button>
   <div class="status" id="status"></div>
-  <div id="token-box">
-    <label>Token (wohi jo RARA POS mein dala tha) — sirf is iPhone mein save hoga, kahin bheja nahi jayega siwae aap ke private record ke</label>
-    <input id="token" type="password" autocomplete="off" placeholder="Token yahan dalein">
-    <button class="ghost" id="save-token">Token Save Karein</button>
+  <div id="code-box">
+    <p><b>Ye code copy karke Kuchu Puchu ko chat mein bhej dein, bas ek dafa.</b> Us ke baad Fajr par utho utho, har namaz aur sonay ki notification khud aayegi.</p>
+    <div id="code"></div>
+    <button id="copy-code">Code Copy Karein</button>
   </div>
+  <button class="ghost" id="show-code" style="display:none">Code Phir Se Dikhayein</button>
 </div>
 
 <div class="card">
@@ -80,16 +89,13 @@
 <script>
 (function () {
   'use strict';
-  var REPO = 'zikranqureshi22/rara-live-report';
-  var SUB_FILE = 'routine-push-subscription.json';
   // VAPID public key — secret nahi hai, page mein hona lazmi hai.
   var VAPID_PUBLIC = 'BEylOF51l4NUhLK1gnr1cHaMklY-r6wfSc2M4jFaZPJY_4SkLpD6wvBWMU6LiIWKIdxyH8Tt4MLiIyRXP_uiY_8';
   function $(id) { return document.getElementById(id); }
-  function cleanToken(t){ t=String(t||'').replace(/[\s\u200b\u200c\u200d\ufeff'"]/g,''); var m=t.match(/(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)/); return m?m[1]:t; }
-  // Same origin (zikranqureshi22.github.io) hai, is liye RARA POS page
-  // wala token yahan pehle se milega — CEO ko dobara nahi dalna padega.
-  function token() { try { return cleanToken(localStorage.getItem('raraLiveToken') || ''); } catch (e) { return ''; } }
   function setStatus(msg, cls) { var s = $('status'); s.textContent = msg; s.className = 'status ' + (cls || ''); }
+  function supported() {
+    return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
+  }
   function urlB64ToUint8(s) {
     var pad = '='.repeat((4 - s.length % 4) % 4);
     var raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
@@ -97,27 +103,20 @@
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
-  function saveSubscription(sub) {
-    var t = token();
-    if (!t) return Promise.reject(new Error('no-token'));
-    var api = 'https://api.github.com/repos/' + REPO + '/contents/' + SUB_FILE;
-    var headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' };
-    var payload = { subscription: sub, savedAt: new Date().toISOString(), app: 'ceo-routine' };
-    return fetch(api, { headers: headers, cache: 'no-store' }).then(function (res) {
-      return res.ok ? res.json() : null;
-    }).then(function (cur) {
-      var body = { message: 'CEO routine push subscription', content: btoa(JSON.stringify(payload)) };
-      if (cur && cur.sha) body.sha = cur.sha;
-      return fetch(api, { method: 'PUT', headers: headers, body: JSON.stringify(body) });
-    }).then(function (res) {
-      if (!res.ok) throw new Error('save-failed-' + res.status);
-    });
+  function subToCode(sub) {
+    // Subscription JSON -> ek line base64 code, copy asaan.
+    var payload = { subscription: sub.toJSON(), savedAt: new Date().toISOString(), app: 'ceo-routine' };
+    return btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
   }
-  function subscribeAndSave() {
+  function showCode(sub) {
+    $('code').textContent = subToCode(sub);
+    $('code-box').style.display = 'block';
+    $('show-code').style.display = 'none';
+  }
+  function getOrSubscribe() {
     return navigator.serviceWorker.ready.then(function (reg) {
       return reg.pushManager.getSubscription().then(function (sub) {
         if (sub) {
-          // Agar purani subscription kisi aur key ki hai to nayi banao.
           var k = sub.options && sub.options.applicationServerKey;
           var cur = k ? btoa(String.fromCharCode.apply(null, new Uint8Array(k))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'') : '';
           if (cur && cur !== VAPID_PUBLIC) return sub.unsubscribe().then(function () { return null; });
@@ -126,29 +125,31 @@
       }).then(function (sub) {
         return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(VAPID_PUBLIC) });
       });
-    }).then(function (sub) { return saveSubscription(sub.toJSON()); });
+    });
   }
   function refreshHelp() {
-    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    if (!supported()) {
       $('push-help').innerHTML = 'Is browser mein screen notification nahi chalegi. Pehle Safari mein <b>Share → Add to Home Screen</b> karein, phir home screen wale <b>CEO Routine</b> icon se khol kar yahan Allow karein.';
       $('push-on').disabled = true;
       return;
     }
     if (Notification.permission === 'granted') {
-      $('push-on').textContent = 'Notification ON Hai ✓ (dobara check karein)';
-      setStatus('Screen notification ON hai — app band ho tab bhi Fajr/namaz/sonay ki notification tone ke saath aayegi.', 'ok');
+      navigator.serviceWorker.ready.then(function (reg) {
+        return reg.pushManager.getSubscription();
+      }).then(function (sub) {
+        if (sub) {
+          $('push-on').textContent = 'Notification ON Hai ✓';
+          setStatus('Notification ON hai. Agar code abhi tak Kuchu Puchu ko nahi bheja, to neeche se code dikha kar copy karke chat mein bhej dein.', 'ok');
+          $('show-code').style.display = 'block';
+          $('show-code').onclick = function () { showCode(sub); };
+        }
+      }).catch(function () {});
     } else if (Notification.permission === 'denied') {
       setStatus('Notification band hai. iPhone Settings → Notifications → CEO Routine → Allow Notifications ON karein, phir yahan wapas aayein.', 'err');
     }
-    if (!token()) $('token-box').style.display = 'block';
   }
   function enablePush() {
-    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) { refreshHelp(); return; }
-    if (!token()) {
-      $('token-box').style.display = 'block';
-      setStatus('Pehle neeche token dalein (wohi RARA POS wala), phir button dabayein. Token chat mein kabhi na bhejein.', 'err');
-      return;
-    }
+    if (!supported()) { refreshHelp(); return; }
     $('push-on').disabled = true;
     setStatus('Allow wala box aayega — Allow dabayein…');
     Notification.requestPermission().then(function (perm) {
@@ -157,34 +158,35 @@
         setStatus('Allow nahi hua — dobara button dabakar Allow karein.', 'err');
         refreshHelp(); return;
       }
-      return subscribeAndSave().then(function () {
+      return getOrSubscribe().then(function (sub) {
         $('push-on').disabled = false;
-        setStatus('Ho gaya CEO ✓ Ab app band ho tab bhi Fajr par utho utho wali notification screen par tone ke saath aayegi.', 'ok');
-        refreshHelp();
+        $('push-on').textContent = 'Notification ON Hai ✓';
+        setStatus('Ho gaya CEO ✓ Ab neeche wala code copy karke Kuchu Puchu ko chat mein bhej dein, bas ek dafa.', 'ok');
+        showCode(sub);
       });
-    }).catch(function (e) {
+    }).catch(function () {
       $('push-on').disabled = false;
-      if (e && e.message === 'no-token') { $('token-box').style.display = 'block'; setStatus('Token nahi mila — neeche token dal kar dobara dabayein.', 'err'); }
-      else setStatus('Notification save nahi ho saki — internet check karke dobara button dabayein.', 'err');
+      setStatus('Kuch masla aa gaya — internet check karke dobara button dabayein.', 'err');
     });
   }
   $('push-on').addEventListener('click', enablePush);
-  $('save-token').addEventListener('click', function () {
-    var t = cleanToken($('token').value);
-    if (!t) { setStatus('Token khali hai — token dalein.', 'err'); return; }
-    try { localStorage.setItem('raraLiveToken', t); } catch (e) {}
-    $('token').value = '';
-    $('token-box').style.display = 'none';
-    setStatus('Token save ho gaya. Ab upar wala bara button dabayein aur Allow karein.', 'ok');
+  $('copy-code').addEventListener('click', function () {
+    var code = $('code').textContent;
+    function done() { $('copy-code').textContent = 'Copy Ho Gaya ✓ Ab Chat Mein Bhej Dein'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(done).catch(function () { fallback(); });
+    } else fallback();
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = code; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      try { document.execCommand('copy'); done(); }
+      catch (e) { setStatus('Code par ungli daba kar rakhein, Select All → Copy karein.', 'err'); }
+      document.body.removeChild(ta);
+    }
   });
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').then(function () {
-      refreshHelp();
-      // Pehle se Allow hai to subscription record taza kar do (khamoshi se).
-      if (('Notification' in window) && Notification.permission === 'granted' && token()) {
-        subscribeAndSave().catch(function () {});
-      }
-    }).catch(function () { refreshHelp(); });
+    navigator.serviceWorker.register('sw.js').then(refreshHelp).catch(refreshHelp);
   } else refreshHelp();
 })();
 </script>
