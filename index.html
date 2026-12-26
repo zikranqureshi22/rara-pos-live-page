@@ -107,7 +107,7 @@
 <div style="text-align:center"><span style="display:inline-block;background:#000;color:#fff;font-family:Georgia,serif;font-weight:700;letter-spacing:3px;padding:18px 14px;font-size:22px">RARA</span></div>
 <h1>R A R A</h1>
 <div class="sub">Fragrance / Fashions</div>
-<div class="sub">RARA POS — v1.1.19 · LIVE REPORT — CEO</div>
+<div class="sub">RARA POS — v1.1.21 · LIVE REPORT — CEO</div>
 
 <div id="setup" class="card" style="display:none">
   <h2>Pehli dafa setup</h2>
@@ -253,6 +253,7 @@
     var r = {
       date: rg.start, startDate: rg.start, endDate: rg.end, branchId: branch,
       bills: 0, totalQty: 0, productTotal: 0, deliveryCharges: 0, refundTotal: 0,
+      grossSale: 0, billReturnTotal: 0, puraniReturnTotal: 0,
       expensesTotal: 0, grandTotal: 0, netAfterExpenses: 0,
       productRows: [], discountRows: [], deliveryRows: [], returnRows: [], expenseRows: [],
       stockRows: [], salesRows: null, costZero: false
@@ -263,6 +264,19 @@
       r.bills += num(x.bills); r.totalQty += num(x.totalQty);
       r.productTotal += num(x.productTotal); r.deliveryCharges += num(x.deliveryCharges);
       r.refundTotal += num(x.refundTotal); r.expensesTotal += num(x.expensesTotal);
+      // Sale/return alag: naye data mein fields aate hain, purane data
+      // mein returnRows se hisaab (Direct Return = purani sale).
+      if (x.grossSale != null) {
+        r.grossSale += num(x.grossSale);
+        r.billReturnTotal += num(x.billReturnTotal);
+        r.puraniReturnTotal += num(x.puraniReturnTotal);
+      } else {
+        r.grossSale += num(x.grandTotal) + num(x.refundTotal);
+        (x.returnRows || []).forEach(function (d) {
+          if (d.type === 'direct' || d.type === 'purani' || String(d.billNo || '').indexOf('Direct Return') === 0) r.puraniReturnTotal += num(d.refund);
+          else r.billReturnTotal += num(d.refund);
+        });
+      }
       r.grandTotal += num(x.grandTotal); r.netAfterExpenses += num(x.netAfterExpenses);
       if (x.costZero) r.costZero = true;
       if (x.totalProfit != null && x.totalCost != null) { hasP = true; totalCost += num(x.totalCost); totalProfit += num(x.totalProfit); }
@@ -498,17 +512,24 @@
     });
   }
   var pushEnsured = false, pushOn = false, pushSaveErr = '', pushChecked = false;
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise(function (_, rej) {
+      setTimeout(function () { rej(new Error('timeout')); }, ms);
+    })]);
+  }
   function swReg() {
-    return navigator.serviceWorker.register('sw.js').then(function (reg) {
+    return withTimeout(navigator.serviceWorker.register('sw.js'), 20000).then(function (reg) {
+      if (reg.update) reg.update().catch(function () {});
       if (reg.active) return reg;
-      return new Promise(function (resolve, reject) {
-        var sw = reg.installing || reg.waiting;
-        var timer = setTimeout(function () { reject(new Error('service worker waqt par tayyar nahi hua')); }, 15000);
-        if (!sw) { clearTimeout(timer); resolve(reg); return; }
+      var sw = reg.installing || reg.waiting;
+      if (!sw) return reg;
+      return withTimeout(new Promise(function (resolve, reject) {
         sw.addEventListener('statechange', function () {
-          if (sw.state === 'activated') { clearTimeout(timer); resolve(reg); }
+          if (sw.state === 'activated' || reg.active) resolve(reg);
+          else if (sw.state === 'redundant') reject(new Error('redundant'));
         });
-      });
+        if (reg.active) resolve(reg);
+      }), 20000);
     });
   }
   function markPushOn(sub) {
@@ -534,20 +555,25 @@
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return Promise.resolve(false);
     if (Notification.permission !== 'granted') return Promise.resolve(false);
     pushEnsured = true;
-    return swReg().then(function (reg) {
-      return reg.pushManager.getSubscription().then(function (sub) {
-        return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(data.pushPublicKey) });
+    function attempt(n) {
+      return swReg().then(function (reg) {
+        return withTimeout(reg.pushManager.getSubscription(), 15000).then(function (sub) {
+          return sub || withTimeout(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(data.pushPublicKey) }), 20000);
+        });
+      }).then(function (sub) {
+        return saveSubscription(sub.toJSON()).then(function () { markPushOn(sub); return true; });
+      }).catch(function (e) {
+        // Ek dafa fail ho to khud dobara try — CEO ko dobara dabana na pade.
+        if (n < 3) return new Promise(function (res) { setTimeout(res, n * 3000); }).then(function () { return attempt(n + 1); });
+        pushEnsured = false;
+        pushSaveErr = 'Notification ON nahi hua. App band karke dobara kholein, phir bell mein Notification On Karein dabayein.';
+        showFetchErr(pushSaveErr);
+        toast(pushSaveErr, true);
+        if (view === 'notifications') render();
+        return false;
       });
-    }).then(function (sub) {
-      return saveSubscription(sub.toJSON()).then(function () { markPushOn(sub); return true; });
-    }).catch(function (e) {
-      pushEnsured = false;
-      pushSaveErr = 'Notification save nahi hui: ' + String((e && e.message) || e) + ' — dobara Notification On Karein dabayein.';
-      showFetchErr(pushSaveErr);
-      toast(pushSaveErr, true);
-      if (view === 'notifications') render();
-      return false;
-    });
+    }
+    return attempt(1);
   }
   function enablePush() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -619,13 +645,16 @@
       }) + '</div>';
     } else {
       html = '<div class="viewtitle">Dashboard</div><div class="grid">' +
-        '<div class="stat big"><div class="t">Sale (Grand Total) — ' + esc(rangeLabel()) + ' — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grandTotal)) + '</div></div>' +
+        '<div class="stat big"><div class="t">Aaj ki Sale — ' + esc(rangeLabel()) + ' — ' + r.bills + ' bill</div><div class="v">' + esc(money(r.grossSale)) + '</div><div class="muted">return katne se pehle</div></div>' +
+        '<div class="stat"><div class="t">Aaj ke Bill Return</div><div class="v">-' + esc(money(r.billReturnTotal)) + '</div></div>' +
+        '<div class="stat"><div class="t">Purani Sale Return</div><div class="v">-' + esc(money(r.puraniReturnTotal)) + '</div><div class="muted">purani sale wapas hui</div></div>' +
+        '<div class="stat big"><div class="t">Net Cash — ' + esc(rangeLabel()) + '</div><div class="v">' + esc(money(r.grandTotal)) + '</div><div class="muted">sale − saare returns</div></div>' +
         (hasProfit(r)
           ? '<div class="stat"><div class="t">Profit (CEO) — ' + esc(rangeLabel()) + '</div><div class="v">' + esc(money(r.totalProfit)) + '</div><div class="muted">cost = Purchase Price</div></div>' +
             '<div class="stat"><div class="t">Cost (CEO) — ' + esc(rangeLabel()) + '</div><div class="v">' + esc(money(r.totalCost)) + '</div></div>'
           : '') +
         '<div class="stat"><div class="t">Product Sale</div><div class="v">' + esc(money(r.productTotal)) + '</div><div class="muted">' + r.totalQty + ' pcs</div></div>' +
-        '<div class="stat"><div class="t">Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
+        '<div class="stat"><div class="t">Total Returns</div><div class="v">-' + esc(money(r.refundTotal)) + '</div></div>' +
         '<div class="stat"><div class="t">Discount</div><div class="v">-' + esc(money((r.discountRows || []).reduce(function (a, x) { return a + x.amount; }, 0))) + '</div></div>' +
         '<div class="stat"><div class="t">Delivery Charges</div><div class="v">+' + esc(money(r.deliveryCharges)) + '</div></div>' +
         '<div class="stat"><div class="t">Expenses</div><div class="v">-' + esc(money(r.expensesTotal)) + '</div></div>' +

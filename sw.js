@@ -1,12 +1,17 @@
 // RARA POS Live — offline app shell
 // Page khud offline khule; data IndexedDB cache se aata hai (index.html).
-var CACHE = 'rara-pos-shell-v4';
-var SHELL = ['./', './index.html', './manifest.json', './apple-touch-icon.png', './icon-512.png'];
+var CACHE = 'rara-pos-shell-v6';
+var SHELL = ['./', './index.html', './manifest.json', './apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
+  // Har file alag cache karo: ek file na mile (404) to bhi install na ruke,
+  // warna notification wala hissa kabhi tayyar nahi hota.
   e.waitUntil(
-    caches.open(CACHE).then(function (c) { return c.addAll(SHELL); })
-      .then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then(function (c) {
+      return Promise.all(SHELL.map(function (u) {
+        return c.add(u).catch(function () { return null; });
+      }));
+    }).then(function () { return self.skipWaiting(); })
   );
 });
 
@@ -66,7 +71,7 @@ self.addEventListener('push', function (e) {
   var url = data.url || ('./?view=' + target.view + (target.billNo ? '&bill=' + encodeURIComponent(target.billNo) : '') + (target.date ? '&date=' + target.date : ''));
   e.waitUntil(self.registration.showNotification(data.title || 'RARA POS', {
     body: data.body || '',
-    icon: 'icon-512.png',
+    icon: 'apple-touch-icon.png',
     badge: 'apple-touch-icon.png',
     tag: data.tag || 'rara-pos',
     data: { target: target, url: url }
